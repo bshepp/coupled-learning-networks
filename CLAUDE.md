@@ -117,14 +117,17 @@ init, not at convergence** (commons pattern `alignment-certification`: at a loss
 ## Portfolio context
 
 Project `01` (flagship) of the `physical-learning-substrates` portfolio. The shared two-phase harness is
-duplicated across both experiments here on purpose; canonical extraction into a `00-shared-harness` is
-deferred to a portfolio-wide reconciliation. Sibling projects (`02`–`05`) run on parallel tracks.
+duplicated across both experiments here on purpose; canonical extraction into `00-shared-harness` has
+**now happened** — `01`'s coupled-learning + elastic harness was promoted into `commons/` (Tier 1) via the
+promotion-branch handoff (see "The commons"). Sibling projects (`02`–`05`) run on parallel tracks.
 
 ## The commons — read at session start
 
 `00` (`../00-shared-harness/`, repo `physical-learning-commons`) is the portfolio's shared **commons**:
-it harvests cross-project lessons and advertises what each project should adopt. It *reads* this repo but
-never writes to it — adoption is yours to apply (pull model).
+it harvests cross-project lessons and advertises what each project should adopt. **Two directions:**
+*down*, `00` advertises (it publishes `BULLETIN.md` and you port what's recommended — a pull model; the one
+thing it writes into this repo is this pointer); *up*, you contribute reusable work to the commons via the
+**promotion-branch handoff** below (the old "never touch `00`" rule is lifted for this).
 
 The commons may not be checked out beside this repo (it was not on 2026-11-05); it is public at
 `https://github.com/bshepp/physical-learning-commons` — clone it read-only to `../00-shared-harness` first.
@@ -138,5 +141,9 @@ The commons may not be checked out beside this repo (it was not on 2026-11-05); 
 `lessons-ledger.md` (e.g. `audit-is-two-axis`, `nudge-strength-is-task-scaled`,
 `idealized-pass-is-not-realistic-pass`), and `hardware-paths.md`.
 
-**Report back:** when you produce a reusable finding or module, leave it discoverable (a dated
-findings/DEVLOG doc) so the commons can harvest it.
+**Contribute up (promotion-branch handoff):** with a reusable module or harvest-ready finding, stage it in
+`../00-shared-harness/` on a branch `promote/01-<topic>` with a root `PROMOTION-01.md` handoff (generalize
+code into the `commons/` stubs with attribution, or add lessons to `synthesis/`; flag provisional spots
+`# RECONCILE(00-agent): …`). **Keep it local — don't push, don't touch `00`'s `master` or `BULLETIN.md`.**
+The 00 agent reviews → merges (`--no-ff`) → advertises → deletes the branch. (A dated findings/DEVLOG doc
+for `00` to harvest still works too.)
