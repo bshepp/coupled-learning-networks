@@ -156,3 +156,7 @@ implementation plan.
 - Scellier & Bengio (2017), "Equilibrium propagation."
 - Portfolio commons: `bshepp/physical-learning-commons` (`BULLETIN.md`, `synthesis/lessons-ledger.md`) —
   the lessons B2 and the two-axis audit adopt.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE). Copyright 2026 Brian Sheppard.
