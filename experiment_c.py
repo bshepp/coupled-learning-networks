@@ -1,0 +1,420 @@
+# experiment_c.py
+"""Experiment C, Arm 1: does the local two-phase rule learn parity-3 on a one-snap-unit spring device, with a
+readout that does not depend on the order of inputs?
+
+Representability is settled by construction (snap_device.REFERENCES pass the order-independence validator),
+so this is a LEARNABILITY experiment, run in stages (design section 10):
+  Stage 0  gates: the references reproduce the 2026-12-25 pilot; the validator can say no; alignment at
+           init holds where theory applies; no start already separates. A failure is a harness problem.
+  Stage 1  tuning on seeds 100-102 only. No verdict. Its outcome is the FROZEN configuration below.
+  Stage 2  the parity-3 headline, run once: seeds 0-4, three starting families, sequential and per-input
+           presentation, with matched-budget and converged offline descent as controls.
+  Stage 3  XOR (secondary), only if a sequential-presentation family verdict of Stage 2 is PASS.
+Verdicts: tasks.classify_c_seed / tasks.verdict_c. Headline training is PHYSICS_LOCAL; controls are
+OFFLINE_GRADIENT in their own audit log.
+
+Cells run across processes and every finished row is appended to a JSONL file; re-running the same command
+finishes only the missing cells (a spot interruption loses nothing).
+    python experiment_c.py --stage 0 --nproc 2
+    python experiment_c.py --stage 1 --configs stage1_configs_a.json --nproc 32
+    python experiment_c.py --stage 2 --nproc 32"""
+import argparse
+import json
+import multiprocessing as mp
+import os
+import sys
+import time
+import traceback
+import numpy as np
+from audit import AuditLog
+from snap_device import snap_device, REFERENCES, FAMILIES, family_start, BOND
+from device_protocol import (validate_device, multistart_minima, parameter_tolerance, canonical_states,
+                             loop_width)
+from device_learning import train_mech_device, init_alignment, same_branch_nudge
+from baselines import gd_baseline_device, mech_ceiling, ceiling_saturated
+from tasks import parity_snap_task, classify_c_seed, verdict_c
+
+# The Stage 1 outcome. None until tuning is decided; set (and committed) BEFORE Stage 2 is run.
+FROZEN = None
+
+HEADLINE_SEEDS = (0, 1, 2, 3, 4)
+TUNING_SEEDS = (100, 101, 102)
+FAMILY_NAMES = ("blank", "over", "bistable")
+PRESENTATIONS = ("sequential", "per_input")
+FLOOR, SNR = 1e-3, 3.0
+ALIGN_BETA, ALIGN_SIGN, ALIGN_RHO = 0.002, 0.95, 0.9      # Stage 0 gate 4 (blank and over families)
+REFERENCE_REL = 0.10                                       # Stage 0 gate 1: values within 10 % of the pilot
+CEILING_MAXITER = 2000
+QUICK = {"beta": 0.1, "eta": 1.0, "epochs": 3, "n_ramp": 8}      # --quick: smoke tests only
+
+
+def spec_key(spec):
+    return json.dumps(spec, sort_keys=True)
+
+
+def _jsonable(o):
+    if isinstance(o, dict):
+        return {str(k): _jsonable(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_jsonable(v) for v in o]
+    if isinstance(o, np.ndarray):
+        return [_jsonable(v) for v in o.tolist()]
+    if isinstance(o, (np.floating, np.integer)):
+        return o.item()
+    if isinstance(o, np.bool_):
+        return bool(o)
+    return o
+
+
+def _validation_fields(v):
+    return {key: v[key] for key in ("valid", "reason", "closed", "n_folded", "n_rest", "n_reachable",
+                                    "sep_oi", "snr_oi", "sep_reset_best", "min_eig")}
+
+
+def _device_summary(k, l):
+    """What a (trained) device IS, in the designer's terms."""
+    return {"eps_L": float(l[BOND["barL"]] - 1.0), "eps_R": float(l[BOND["barR"]] - 1.0),
+            "k_bar_L": float(k[BOND["barL"]]), "k_bar_R": float(k[BOND["barR"]]),
+            "kappa": float(k[BOND["driver"]]), "bias": float(l[BOND["driver"]] - 1.0),
+            "k_g_L": float(k[BOND["gndL"]]), "k_g_R": float(k[BOND["gndR"]]),
+            "sum_k_squared": float(np.sum(k ** 2))}
+
+
+def _passes(v):
+    return bool(v["valid"] and v["snr_oi"] >= SNR)
+
+
+def _train_cell(spec):
+    task = parity_snap_task(n_in=spec["n_in"])
+    net, S, y, d = task["net"], task["patterns"], task["labels"], task["d"]
+    _, k0, l0 = family_start(spec["family"], spec["seed"], n_in=spec["n_in"])
+    audit = AuditLog()
+    out = train_mech_device(task, k0, l0, float(spec["beta"]), float(spec["eta"]), float(spec["eta"]),
+                            int(spec["epochs"]), presentation=spec["presentation"],
+                            n_ramp=int(spec["n_ramp"]), order_seed=spec["seed"], audit=audit)
+    k, l = out["k"], out["l"]
+    v = validate_device(net, k, l, S, y, d, floor=FLOOR)
+    row = _validation_fields(v)
+    row["sep_traj"] = out["sep_history"][-1] if out["sep_history"] else float("nan")
+    row["cls"] = classify_c_seed(row, floor=FLOOR, k=SNR)
+    summ = audit.summary()
+    row.update(audit_physical=bool(summ["is_physical"]),
+               audit_fraction_physics_local=float(summ["fraction_physics_local"]),
+               final_error=out["final_error"], best_error=out["best_error"], jump_rate=out["jump_rate"],
+               cross_branch_events=out["cross_branch_events"], instability_events=out["instability_events"],
+               folded_events=out["folded_events"], floor_exits=out["floor_exits"],
+               relax_calls=out["relax_calls"], min_eig_train_min=float(np.min(out["min_eig_history"])),
+               min_eig_train_first=float(out["min_eig_history"][0]),
+               min_eig_train_last=float(out["min_eig_history"][-1]),
+               k=k, l=l, k0=k0, l0=l0, device=_device_summary(k, l), device0=_device_summary(k0, l0),
+               readouts_traj=out["readouts"],
+               error_history=out["error_history"][::max(1, len(out["error_history"]) // 200)],
+               sep_history=out["sep_history"][::max(1, len(out["sep_history"]) // 200)],
+               param_history=[[e, kk, ll] for e, kk, ll in out["param_history"]])
+    # the training move (n_ramp steps) must agree with the validator's 24-step move (design section 8)
+    if int(spec["n_ramp"]) != 24:
+        vr = validate_device(net, k, l, S, y, d, floor=FLOOR, steps=int(spec["n_ramp"]))
+        row["ramp_agrees"] = bool(vr["valid"] == v["valid"] and vr["n_reachable"] == v["n_reachable"]
+                                  and (not v["valid"] or abs(vr["sep_oi"] - v["sep_oi"]) < 1e-4))
+    else:
+        row["ramp_agrees"] = True
+    # does a device that became order-independent stay so under continued training? (three checkpoints)
+    hist = out["param_history"]
+    row["checkpoints"] = []
+    for frac in (0.25, 0.5, 0.75):
+        e, kk, ll = hist[min(len(hist) - 1, int(round(frac * (len(hist) - 1))))]
+        vc = validate_device(net, kk, ll, S, y, d, floor=FLOOR)
+        row["checkpoints"].append({"epoch": e, "valid": vc["valid"], "sep_oi": vc["sep_oi"],
+                                   "max_reachable": max(vc["n_reachable"]) if vc["n_reachable"] else 0})
+    if row["cls"] == "PASS":
+        row["tolerance"] = parameter_tolerance(net, k, l, S, y, d, floor=FLOOR, snr=SNR)
+        row["multistart"] = multistart_minima(net, k, l, S, d)
+        row["same_branch_nudge"] = same_branch_nudge(task, k, l)
+        row["loop_width"] = loop_width(net, k, l)
+    return row
+
+
+def _control_cell(spec):
+    task = parity_snap_task(n_in=spec["n_in"])
+    net, S, y, d = task["net"], task["patterns"], task["labels"], task["d"]
+    _, k0, l0 = family_start(spec["family"], spec["seed"], n_in=spec["n_in"])
+    audit = AuditLog()
+    gd = gd_baseline_device(task, k0, l0, int(spec["epochs"]), float(spec["eta"]),
+                            n_ramp=int(spec["n_ramp"]), order_seed=spec["seed"], audit=audit)
+    v_gd = validate_device(net, gd["k"], gd["l"], S, y, d, floor=FLOOR)
+    ceil = mech_ceiling(task, k0, l0, maxiter=int(spec.get("maxiter", CEILING_MAXITER)), audit=audit,
+                        free_states=lambda n, kk, ll, P, dd: canonical_states(n, kk, ll, P, dd, steps=8))
+    v_ce = validate_device(net, ceil["k"], ceil["l"], S, y, d, floor=FLOOR)
+    saturated = ceiling_saturated(ceil)
+    offline_pass = _passes(v_gd) or _passes(v_ce)
+    summ = audit.summary()
+    return {"offline_pass": bool(offline_pass),
+            "offline_fail_saturated": bool((not offline_pass) and saturated and v_gd["valid"] and v_ce["valid"]),
+            "gd": dict(_validation_fields(v_gd), final_error=gd["final_error"],
+                       instability_events=gd["instability_events"], device=_device_summary(gd["k"], gd["l"]),
+                       k=gd["k"], l=gd["l"]),
+            "ceiling": dict(_validation_fields(v_ce), final_error=ceil["final_error"],
+                            converged=bool(ceil["converged"]), nit=int(ceil["nit"]),
+                            restarts=int(ceil["restarts"]), eval_fail_rate=float(ceil["eval_fail_rate"]),
+                            saturated=bool(saturated), n_evals=len(ceil["loss_trace"]),
+                            device=_device_summary(ceil["k"], ceil["l"]), k=ceil["k"], l=ceil["l"]),
+            "audit_fraction_physics_local": float(summ["fraction_physics_local"])}
+
+
+def _start_cell(spec):
+    task = parity_snap_task(n_in=spec["n_in"])
+    net, S, y, d = task["net"], task["patterns"], task["labels"], task["d"]
+    _, k0, l0 = family_start(spec["family"], spec["seed"], n_in=spec["n_in"])
+    v = validate_device(net, k0, l0, S, y, d, floor=FLOOR)
+    row = _validation_fields(v)
+    row["alignment"] = init_alignment(task, k0, l0, beta=ALIGN_BETA)
+    row["device0"] = _device_summary(k0, l0)
+    return row
+
+
+def _reference_cell(spec):
+    dspec, d, expected = REFERENCES[spec["name"]]
+    net, k, l = snap_device(dspec)
+    task = parity_snap_task(n_in=dspec.n_in, d=d)
+    v = validate_device(net, k, l, task["patterns"], task["labels"], d, floor=FLOOR)
+    row = _validation_fields(v)
+    ok = bool(v["valid"])
+    if ok:
+        ok = (np.sign(v["sep_oi"]) == np.sign(expected["sep_oi"])
+              and abs(v["sep_oi"] - expected["sep_oi"]) <= REFERENCE_REL * abs(expected["sep_oi"])
+              and v["n_reachable"] == expected["n_reachable"]
+              and ("n_rest" not in expected or v["n_rest"] == expected["n_rest"]))
+    row.update(ok=bool(ok), expected=expected, loop_width=loop_width(net, k, l))
+    return row
+
+
+_CELLS = {"train": _train_cell, "control": _control_cell, "start": _start_cell, "reference": _reference_cell}
+
+
+def run_cell(spec):
+    """One job. Raises on an unknown kind or a bug; the pool boundary (_safe_cell) records that."""
+    if spec.get("kind") not in _CELLS:
+        raise ValueError(f"unknown cell kind {spec.get('kind')!r}")
+    return _CELLS[spec["kind"]](spec)
+
+
+def _safe_cell(spec):
+    """The ONE broad catch in this experiment: at the process-pool boundary, so that one crashed cell
+    cannot take the stage down. The traceback is kept and the cell is treated as errored everywhere
+    (no verdict is emitted for its family; the driver exits non-zero)."""
+    t0 = time.time()
+    try:
+        row = run_cell(spec)
+    except Exception:                                   # noqa: BLE001 -- see docstring
+        row = {"error": traceback.format_exc()}
+    row = _jsonable(row)
+    row.update(spec=spec, key=spec_key(spec), elapsed_s=time.time() - t0)
+    return row
+
+
+def _load_rows(path):
+    rows = {}
+    if path and os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    rows[r["key"]] = r                   # the latest row for a key wins
+    return rows
+
+
+def run_cells(specs, nproc, out_path):
+    """Run the cells not already finished in out_path (JSONL), appending each row as it completes.
+    Errored rows are re-run. Returns the latest row for every requested spec."""
+    done = {key: r for key, r in _load_rows(out_path).items() if not r.get("error")}
+    todo = [s for s in specs if spec_key(s) not in done]
+    rows = dict(done)
+    if todo:
+        with open(out_path, "a", encoding="utf-8") as f:
+            def keep(row):
+                rows[row["key"]] = row
+                f.write(json.dumps(row) + "\n"); f.flush()
+            if nproc <= 1:
+                for s in todo:
+                    keep(_safe_cell(s))
+            else:
+                ctx = mp.get_context("spawn" if sys.platform == "win32" else "fork")
+                with ctx.Pool(min(nproc, len(todo))) as pool:
+                    for row in pool.imap_unordered(_safe_cell, todo):
+                        keep(row)
+    return [rows[spec_key(s)] for s in specs if spec_key(s) in rows]
+
+
+# ----------------------------------------------------------------------------------------- stage specs
+def stage0():
+    specs = [{"kind": "reference", "name": name} for name in REFERENCES]
+    specs += [{"kind": "start", "family": fam, "seed": s, "n_in": 3}
+              for fam in FAMILY_NAMES for s in HEADLINE_SEEDS + TUNING_SEEDS]
+    return specs
+
+
+def _train_spec(cfg, family, presentation, seed, n_in, stage):
+    return {"kind": "train", "stage": stage, "family": family, "presentation": presentation, "seed": seed,
+            "n_in": n_in, "beta": cfg["beta"], "eta": cfg["eta"], "epochs": cfg["epochs"],
+            "n_ramp": cfg["n_ramp"]}
+
+
+def stage1(configs):
+    return [_train_spec(cfg, fam, "sequential", s, 3, 1)
+            for cfg in configs for fam in FAMILY_NAMES for s in TUNING_SEEDS]
+
+
+def _headline(n_in, stage, presentations, cfg=None, families=FAMILY_NAMES, seeds=HEADLINE_SEEDS, maxiter=None):
+    cfg = FROZEN if cfg is None else cfg
+    if cfg is None:
+        raise RuntimeError("no frozen configuration: Stage 1 must be decided and FROZEN committed first")
+    specs = [_train_spec(cfg, fam, pres, s, n_in, stage)
+             for fam in families for pres in presentations for s in seeds]
+    for fam in families:
+        for s in seeds:
+            c = {"kind": "control", "stage": stage, "family": fam, "seed": s, "n_in": n_in,
+                 "eta": cfg["eta"], "epochs": cfg["epochs"], "n_ramp": cfg["n_ramp"]}
+            if maxiter is not None:
+                c["maxiter"] = maxiter
+            specs.append(c)
+    return specs
+
+
+def stage2(cfg=None, **kw):
+    return _headline(3, 2, PRESENTATIONS, cfg, **kw)
+
+
+def stage3(cfg=None, **kw):
+    specs = _headline(2, 3, ("sequential",), cfg, **kw)
+    specs += [{"kind": "start", "family": fam, "seed": s, "n_in": 2}
+              for fam in kw.get("families", FAMILY_NAMES) for s in kw.get("seeds", HEADLINE_SEEDS)]
+    return specs
+
+
+# ----------------------------------------------------------------------------------------- summaries
+def summarize(rows, stage):
+    errored = [r for r in rows if r.get("error")]
+    out = {"stage": stage, "n_rows": len(rows), "n_errored": len(errored)}
+    if stage == 0:
+        refs = [r for r in rows if r["spec"]["kind"] == "reference"]
+        starts = [r for r in rows if r["spec"]["kind"] == "start"]
+        ok_rows = lambda rs: [r for r in rs if not r.get("error")]
+        gates = {"references": bool(refs) and all(r.get("ok") for r in refs),
+                 "starts_do_not_separate": all(r.get("valid") and r["sep_oi"] <= 0 for r in ok_rows(starts)),
+                 "alignment": all(r["alignment"]["sign_match_significant"] >= ALIGN_SIGN
+                                  and r["alignment"]["rho"] >= ALIGN_RHO
+                                  for r in ok_rows(starts) if r["spec"]["family"] in ("blank", "over")),
+                 "no_errors": not errored}
+        out.update(gates=gates, passed=all(gates.values()))
+    elif stage == 1:
+        configs = {}
+        for r in rows:
+            s = r["spec"]
+            key = json.dumps({q: s[q] for q in ("beta", "eta", "epochs", "n_ramp")}, sort_keys=True)
+            configs.setdefault(key, []).append(r)
+        ranking = []
+        for key, rs in configs.items():
+            good = [r for r in rs if not r.get("error")]
+            errs = [r["final_error"] for r in good if np.isfinite(r["final_error"])]
+            ranking.append({"config": json.loads(key), "cells": len(rs), "errored": len(rs) - len(good),
+                            "n_pass": sum(r["cls"] == "PASS" for r in good),
+                            "classes": {c: sum(r["cls"] == c for r in good) for c in sorted({r["cls"] for r in good})},
+                            "median_final_error": float(np.median(errs)) if errs else float("nan"),
+                            "ramp_agrees": all(r.get("ramp_agrees") for r in good)})
+        ranking.sort(key=lambda c: (-c["n_pass"], c["median_final_error"], c["config"]["epochs"]))
+        out["ranking"] = ranking
+    else:
+        train = [r for r in rows if r["spec"]["kind"] == "train"]
+        control = {(r["spec"]["family"], r["spec"]["seed"]): r for r in rows if r["spec"]["kind"] == "control"}
+        dropped = sorted((r["spec"]["family"], r["spec"]["seed"]) for r in rows
+                         if r["spec"]["kind"] == "start" and not r.get("error") and r["sep_oi"] > 0)
+        vrows = []
+        for r in train:
+            s = r["spec"]
+            if (s["family"], s["seed"]) in dropped:
+                continue
+            c = control.get((s["family"], s["seed"]), {})
+            err = r.get("error") or c.get("error") or (None if c else "control cell missing")
+            vrows.append({"family": s["family"], "presentation": s["presentation"], "seed": s["seed"],
+                          "cls": r.get("cls"), "audit_physical": r.get("audit_physical"),
+                          "offline_pass": c.get("offline_pass", False),
+                          "offline_fail_saturated": c.get("offline_fail_saturated", False), "error": err})
+        out.update(verdict=verdict_c(vrows), dropped_starts=dropped, rows=vrows)
+    return out
+
+
+def exit_code(rows, summary):
+    if any(r.get("error") for r in rows):
+        return 1
+    if summary.get("stage") == 0 and not summary.get("passed"):
+        return 1
+    return 0
+
+
+def _print(rows, summary):
+    stage = summary["stage"]
+    if stage == 0:
+        print("reference          sep_oi     expected   reachable                 rest  ok")
+        for r in rows:
+            if r["spec"]["kind"] == "reference" and not r.get("error"):
+                print(f"  {r['spec']['name']:<16}{r['sep_oi']:>+9.4f}{r['expected']['sep_oi']:>+11.4f}   "
+                      f"{str(r['n_reachable']):<26}{r['n_rest']:>3}   {r['ok']}")
+        print("start      seed   sep_oi   max_states  rest   sign_match   rho")
+        for r in rows:
+            if r["spec"]["kind"] == "start" and not r.get("error"):
+                a = r["alignment"]
+                print(f"  {r['spec']['family']:<9}{r['spec']['seed']:>4}{r['sep_oi']:>+10.4f}"
+                      f"{max(r['n_reachable']):>8}{r['n_rest']:>9}{a['sign_match_significant']:>11.2f}{a['rho']:>9.3f}")
+        print("gates:", summary["gates"], "->", "PASS" if summary["passed"] else "FAIL")
+    elif stage == 1:
+        for c in summary["ranking"]:
+            print(f"  {c['config']}  pass {c['n_pass']}/{c['cells']}  classes {c['classes']}  "
+                  f"median error {c['median_final_error']:.3e}  ramp_agrees {c['ramp_agrees']}")
+    else:
+        print("family    presentation seed  class        sep_oi   sep_reset  sep_traj  states  eps_L   kappa   bias")
+        for r in sorted((r for r in rows if r["spec"]["kind"] == "train" and not r.get("error")),
+                        key=lambda r: (r["spec"]["family"], r["spec"]["presentation"], r["spec"]["seed"])):
+            s, dv = r["spec"], r["device"]
+            print(f"  {s['family']:<9}{s['presentation']:<12}{s['seed']:>4}  {r['cls']:<11}{r['sep_oi']:>+9.4f}"
+                  f"{r['sep_reset_best']:>+10.4f}{r['sep_traj']:>+10.4f}{max(r['n_reachable'] or [0]):>6}"
+                  f"{dv['eps_L']:>+9.3f}{dv['kappa']:>8.3f}{dv['bias']:>+8.3f}")
+        for key, v in summary["verdict"].items():
+            print(f"  {key:<22} {v['status']:<22} {v['counts']}  offline pass {v['offline_pass']}/{v['n']}")
+    for r in rows:
+        if r.get("error"):
+            print("ERRORED CELL:", r["spec"], "\n", r["error"].strip().splitlines()[-1])
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--stage", type=int, required=True, choices=(0, 1, 2, 3))
+    ap.add_argument("--nproc", type=int, default=1)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--configs", default=None, help="Stage 1: JSON list of {beta, eta, epochs, n_ramp}")
+    ap.add_argument("--quick", action="store_true", help="smoke-test size (one family, one seed, 3 epochs)")
+    args = ap.parse_args(argv)
+    out_path = args.out or f"experiment_c_stage{args.stage}_results.jsonl"
+    quick = dict(cfg=QUICK, families=("over",), seeds=(7,), maxiter=5) if args.quick else {}
+    if args.stage == 0:
+        specs = stage0()[:2] if args.quick else stage0()
+    elif args.stage == 1:
+        if args.quick:
+            configs = [QUICK]
+        else:
+            with open(args.configs, encoding="utf-8") as f:
+                configs = json.load(f)
+        specs = stage1(configs)[:1] if args.quick else stage1(configs)
+    elif args.stage == 2:
+        specs = stage2(**quick)
+    else:
+        specs = stage3(**quick)
+    t0 = time.time()
+    rows = run_cells(specs, args.nproc, out_path)
+    summary = summarize(rows, args.stage)
+    _print(rows, summary)
+    print(f"{len(rows)} cells, {time.time() - t0:.0f} s; rows in {out_path}")
+    return exit_code(rows, summary)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
