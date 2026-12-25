@@ -20,9 +20,15 @@ from tasks import two_sided_separation
 FLOOR_TOL = 1e-6      # settle()'s opt-in floor exit: a stall at the floating-point floor is not an instability
 
 
+COUNTERS = {"calls": 0, "floor_exits": 0}     # per-process tallies; callers difference them around a run
+
+
 def relax(net, k, l, clamp, x_init):
     """The one relaxation used everywhere in Experiment C: a minimum, through snaps, floor-safe."""
-    return settle(net, k, l, clamp, x_init=x_init, floor_tol=FLOOR_TOL)
+    x, info = settle(net, k, l, clamp, x_init=x_init, floor_tol=FLOOR_TOL)
+    COUNTERS["calls"] += 1
+    COUNTERS["floor_exits"] += int(info.get("floor_exit", False))
+    return x, info
 
 
 def is_folded(net, x):
