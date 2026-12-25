@@ -4,6 +4,8 @@ reference          sep_oi     expected   reachable                 rest  ok
   NEG-hysteretic    -0.0109    -0.0109   [1, 2, 2, 2, 2, 2, 2, 1]    2   True
   NEG-blank         -0.0067    -0.0067   [1, 1, 1, 1, 1, 1, 1, 1]    1   True
   REF-xor           +0.0336    +0.0336   [1, 1, 1, 1]                1   True
+  REF-small-0.268   +0.0153    +0.0153   [1, 1, 1, 1, 1, 1, 1, 1]    1   True
+  REF-small-0.134   +0.0077    +0.0077   [1, 1, 1, 1, 1, 1, 1, 1]    1   True
 start      seed   sep_oi   max_states  rest   sign_match   rho
   blank       0   -0.0089       1        1       1.00    0.999
   blank       1   -0.0132       1        1       1.00    1.000
@@ -30,5 +32,5 @@ start      seed   sep_oi   max_states  rest   sign_match   rho
   bistable  101   -0.0102       2        2       1.00    1.000
   bistable  102   -0.0118       2        2       1.00    1.000
 gates: {'references': True, 'starts_do_not_separate': True, 'alignment': True, 'no_errors': True} -> PASS
-29 cells, 208 s; rows in experiment_c_stage0_results.jsonl
+31 cells, 3 s; rows in results/experiment_c/stage0_rows.jsonl
 exit 0
