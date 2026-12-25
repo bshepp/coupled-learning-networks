@@ -428,3 +428,86 @@ control, provided no offline gradient can reach the headline function.
   `nudge-strength-is-task-scaled`, `idealized-pass-is-not-realistic-pass`.
 - Stern, Hexner, Rocks, Liu, *PRX* 11, 021045 (2021); Scellier & Bengio (2017).
 - Howell, *Compliant Mechanisms* (2001): bistable and von-Mises trusses.
+
+## 18. Amendments
+
+Dated additions. Nothing above is edited; where an amendment changes how a sentence above is read, it
+says which. Amendments A1–A7 were committed before the Stage 1 configuration was frozen and before any
+headline (seeds 0–4) learning run existed. None changes a threshold, a per-seed class or a verdict row.
+
+**A1 (2026-12-25) — where the trainer lives.** Section 12 placed the sequential trainer in
+`mechanical_learning.py`. It is in a new module, `device_learning.py` (`train_mech_device`,
+`init_alignment`, `same_branch_nudge`): the trainer needs `device_protocol`, which needs
+`mechanical_learning`, so the original placement was a circular import. `mechanical_learning.py` is
+unchanged. Gate 5 of Stage 0 (per-input mode reproduces `train_mech` on B's lattice) is a unit test.
+
+**A2 (2026-12-25) — where the stages run, and how the compute limits are read.** The owner's machine was
+fully loaded by other projects, so Stages 1–3 run on one AWS instance per run (32 virtual CPUs, 16
+physical cores; `infra/`, ported from project 02's launcher). Stage 0 ran locally. The limits of
+section 10 ("on this machine … may be spread across processes") are read as wall-clock hours on a machine
+of this class. The plan's header had read them as CPU-hours; that reading is stricter than the text and
+is withdrawn. CPU-hours are recorded per configuration in the findings either way.
+
+**A3 (2026-12-25) — the rule's name and its guarantee.** The rule of section 8 clamps the output a
+fraction β of the way to the target. That is *coupled learning*, which the literature now separates from
+equilibrium propagation (a soft force on the output). The statement "the local update equals the true
+loss gradient as β → 0" is a theorem for equilibrium propagation; for coupled learning, alignment with the
+gradient is an empirical property (McGinnis, Li & Mori 2026, preprint, linear circuits; Scellier et al.
+2023). Stage 0's alignment gate measures it; nothing in this experiment assumes it. Every published
+guarantee for either rule assumes the nudged state stays on the same smooth equilibrium branch as the
+free state. In the single-valued regime the device satisfies that; in the bistable regime it need not,
+and no published theory says what the update means then.
+
+**A4 (2026-12-25) — vocabulary, and what is not new.** Driving the snap unit through a stiff spring is a
+*hard device* (displacement control), through a soft one a *soft device* (load control); a series spring
+between the two is a *mixed device* (Puglisi & Truskinovsky 2000). The condition of section 2 — the loop
+closes once the driver is stiffer than the truss's most negative stiffness — is textbook; it is a check
+on the model, not a finding. Parity from a single element with an N-shaped characteristic is 1988 prior
+art in electronics (Lakhani, Potter & Hier: eleven-bit parity from one resonant-tunnelling device);
+mechanical full adders exist (El Helou et al. 2022), and a full adder's sum bit is parity-3. The bonds are
+linear in extension; the device's nonlinearity is geometric (finite rotation plus pre-compression). "A
+linear spring network computes parity" is false without that qualifier. The order-independence validator
+of section 7 is the transition-graph test of the hysteron literature applied to a trained device.
+
+**A5 (2026-12-25) — diagnostics added. Reported, never gated, in no verdict row.**
+- *Cross-branch events*: sequential-presentation releases after which the device did not return to its
+  free state (the nudge crossed a fold).
+- *Largest same-branch nudge* per input, for every passing device: the largest β in {0.01, 0.03, 0.1, 0.3,
+  1} for which releasing the nudge returns the device to its free state. Read noise wants a large nudge
+  (B0-noise), a snap element a small one; this is the device's budget.
+- *Checkpoints*: every trained device is re-validated at a quarter, half and three quarters of its run,
+  to see whether a device that became order-independent stays so under continued training (Arinze et al.
+  2023 report an eliminated minimum returning under overtraining).
+- *Σk²*: the readout is unchanged when every stiffness is multiplied by one factor (inputs and readout
+  are displacements), so the loss gradient is orthogonal to k and gradient flow conserves Σk². For the
+  local rule, Σ k_b Δk_b = −(η_k/β)(E_nudged − E_free), which vanishes with β. This is the author's
+  derivation from homogeneity; the conservation laws of McGinnis, Kline & Mori (2026) and Dangol (2026)
+  are stated for circuits and were read only in summary. Σk² at start and end is recorded for every run.
+
+**A6 (2026-12-25) — implementation choices inside section 15's latitude.**
+- Learning rates for stiffness and rest length are separate (`eta_k`, `eta_l`), and the matched descent
+  control uses the same pair.
+- The agreement check of section 8 is done at the final parameters, from every reachable state and for
+  every input-to-input move: a superset of the final epoch's moves.
+- A negative offline control counts as "failed, saturated" only if both control devices themselves
+  validate. An invalid control device is not evidence that descent failed.
+- A run's rows are appended to a JSONL file as cells finish; a crashed cell is a row with a traceback,
+  blocks its family's verdict (NO-VERDICT) and makes the driver exit non-zero.
+- Result rows are committed under `results/experiment_c/` (they need a cloud run to regenerate).
+
+**A7 (2026-12-25) — first look, before tuning, on a scratch seed (7; not a tuning or headline seed).**
+At β = 0.1, η = 1, 150 epochs: from the blank and over starts the rule reaches sep_oi +0.029 with one state
+per input. From the bistable start it lowers the driver stiffness from 0.047 to the lower bound 0.010;
+the readouts go to about zero (task error 1.0) and a folded state becomes reachable, so the validator
+returns INVALID. Under the table of section 10 two or more such seeds make that family AMBIGUOUS. The table is not
+changed; the findings will report what the rule did to the device whatever the validator returns.
+
+**Additional references.** Lakhani, Potter & Hier, *Electron. Lett.* 24, 681 (1988). Puglisi &
+Truskinovsky, *J. Mech. Phys. Solids* 48, 1 (2000). El Helou et al., *Nature* 608, 699 (2022). Yasuda et
+al., *Nature* 598, 39 (2021). Hexner, arXiv:2012.07036. Arinze, Stern, Nagel & Murugan, arXiv:2206.08886.
+Wang, Wanjura & Marquardt, arXiv:2402.08579. Du et al., arXiv:2501.11958. Scellier et al.,
+arXiv:2312.15103. McGinnis, Li & Mori, arXiv:2606.15443 (preprint). McGinnis, Kline & Mori,
+arXiv:2606.15444 (preprint). Mei & Serra-Garcia, arXiv:2612.23891 (preprint). Waheed & Myant, *Extreme
+Mech. Lett.* (2020); Yin, Mei & Chen, *Adv. Mater.* (2026) — both seen as abstracts only and to be read in
+full before any novelty sentence is written. Source depth for all of these:
+`reports/Physical learning literature since 2023.md`, last section.
