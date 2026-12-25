@@ -71,7 +71,10 @@ def test_family_start_is_seeded():
 
 
 def test_reference_table_complete():
-    assert set(REFERENCES) == {"REF-single", "REF-bistable", "NEG-hysteretic", "NEG-blank", "REF-xor"}
+    assert set(REFERENCES) == {"REF-single", "REF-bistable", "NEG-hysteretic", "NEG-blank", "REF-xor",
+                               "REF-small-0.268", "REF-small-0.134"}
+    spec, d, exp = REFERENCES["REF-small-0.134"]          # B's own deformation scale; inside B's parameter bounds
+    assert (spec.eps, spec.kappa, spec.k_g, d) == (0.005, 0.05, 0.05, 0.134) and exp["sep_oi"] == 0.0077
     spec, d, exp = REFERENCES["REF-xor"]
     assert spec.n_in == 2 and spec.bias == 0.2 and d == 0.4       # polarity of the repo's labels
     spec, d, exp = REFERENCES["REF-single"]

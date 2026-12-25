@@ -68,6 +68,15 @@ REFERENCES = {
                   {"sep_oi": -0.0067, "n_reachable": [1] * 8}),
     "REF-xor": (DeviceSpec(n_in=2, eps=0.10, kappa=1.0, bias=0.2), 0.40,
                 {"sep_oi": 0.0336, "n_reachable": [1] * 4}),
+    # The same design at Experiment B's deformation scale (B's foreclosure is at d <= 0.2). Driver and ground
+    # stiffness are 5x the truss's most negative stiffness (2 * eps * k_bar), as in REF-single; every
+    # parameter is inside B's bounds (k in [0.01, 100], rest length in [0.1, 5]). sep_oi / d is 0.056-0.057
+    # at all three scales. Added 2026-12-25 (design amendment A10): design section 3 required this in
+    # committed, tested code before anything is said about B's scope.
+    "REF-small-0.268": (DeviceSpec(eps=0.02, kappa=0.2, k_g=0.2), 0.268,
+                        {"sep_oi": 0.0153, "n_reachable": [1] * 8, "n_rest": 1}),
+    "REF-small-0.134": (DeviceSpec(eps=0.005, kappa=0.05, k_g=0.05), 0.134,
+                        {"sep_oi": 0.0077, "n_reachable": [1] * 8, "n_rest": 1}),
 }
 
 # Starting families for the learning runs: (eps0, kappa0). None separates parity-3 before training.

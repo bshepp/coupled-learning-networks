@@ -50,6 +50,7 @@ FLOOR, SNR = 1e-3, 3.0
 ALIGN_BETA, ALIGN_SIGN, ALIGN_RHO = 0.002, 0.95, 0.9      # Stage 0 gate 4 (blank and over families)
 REFERENCE_REL = 0.10                                       # Stage 0 gate 1: values within 10 % of the pilot
 CEILING_MAXITER = 2000
+CEILING_CONFIRM_TOL = 0.01     # restart the converged control until a restart improves it by less than 1 %
 QUICK = {"beta": 0.1, "eta_k": 1.0, "eta_l": 1.0, "epochs": 3, "n_ramp": 8}      # --quick: smoke tests only
 CONFIG_KEYS = ("beta", "eta_k", "eta_l", "epochs", "n_ramp")
 
@@ -157,24 +158,45 @@ def _control_cell(spec):
     gd = gd_baseline_device(task, k0, l0, int(spec["epochs"]), float(spec["eta_k"]), lr_l=float(spec["eta_l"]),
                             n_ramp=int(spec["n_ramp"]), order_seed=spec["seed"], audit=audit)
     v_gd = validate_device(net, gd["k"], gd["l"], S, y, d, floor=FLOOR)
-    ceil = mech_ceiling(task, k0, l0, maxiter=int(spec.get("maxiter", CEILING_MAXITER)), audit=audit,
-                        scale_free=True,     # raw loss ~1e-4: the raw objective stops early (see its test)
-                        free_states=lambda n, kk, ll, P, dd: canonical_states(n, kk, ll, P, dd, steps=8))
-    v_ce = validate_device(net, ceil["k"], ceil["l"], S, y, d, floor=FLOOR)
-    saturated = ceiling_saturated(ceil)
+    ce, v_ce = _converged_descent(task, k0, l0, spec, audit)
     offline_pass = _passes(v_gd) or _passes(v_ce)
     summ = audit.summary()
     return {"offline_pass": bool(offline_pass),
-            "offline_fail_saturated": bool((not offline_pass) and saturated and v_gd["valid"] and v_ce["valid"]),
+            "offline_fail_saturated": bool((not offline_pass) and ce["saturated"] and v_gd["valid"]
+                                           and v_ce["valid"]),
             "gd": dict(_validation_fields(v_gd), final_error=gd["final_error"],
                        instability_events=gd["instability_events"], device=_device_summary(gd["k"], gd["l"]),
                        k=gd["k"], l=gd["l"]),
-            "ceiling": dict(_validation_fields(v_ce), final_error=ceil["final_error"],
-                            converged=bool(ceil["converged"]), nit=int(ceil["nit"]),
-                            restarts=int(ceil["restarts"]), eval_fail_rate=float(ceil["eval_fail_rate"]),
-                            saturated=bool(saturated), n_evals=len(ceil["loss_trace"]),
-                            device=_device_summary(ceil["k"], ceil["l"]), k=ceil["k"], l=ceil["l"]),
+            "ceiling": ce,
             "audit_fraction_physics_local": float(summ["fraction_physics_local"])}
+
+
+def _converged_descent(task, k0, l0, spec, audit):
+    """The converged offline control: L-BFGS-B on a scale-free objective (the raw loss is ~1e-4 and stops
+    early), restarted from its best point until a restart no longer improves it (its CONVERGENCE message
+    alone is not trusted), then judged by the full validator. Returns (row dict, validation)."""
+    net, S, y, d = task["net"], task["patterns"], task["labels"], task["d"]
+    ceil = mech_ceiling(task, k0, l0, maxiter=int(spec.get("maxiter", CEILING_MAXITER)), audit=audit,
+                        scale_free=True, confirm_tol=CEILING_CONFIRM_TOL,
+                        free_states=lambda n, kk, ll, P, dd: canonical_states(n, kk, ll, P, dd, steps=8))
+    v = validate_device(net, ceil["k"], ceil["l"], S, y, d, floor=FLOOR)
+    return dict(_validation_fields(v), final_error=ceil["final_error"], converged=bool(ceil["converged"]),
+                confirmed=bool(ceil["confirmed"]), confirmations=int(ceil["confirmations"]),
+                nit=int(ceil["nit"]), restarts=int(ceil["restarts"]),
+                eval_fail_rate=float(ceil["eval_fail_rate"]), saturated=bool(ceiling_saturated(ceil)),
+                n_evals=len(ceil["loss_trace"]), device=_device_summary(ceil["k"], ceil["l"]),
+                k=ceil["k"], l=ceil["l"]), v
+
+
+def _ceiling_cell(spec):
+    """The converged control alone (post-review supplement: see design amendment A9)."""
+    task = parity_snap_task(n_in=spec["n_in"])
+    _, k0, l0 = family_start(spec["family"], spec["seed"], n_in=spec["n_in"])
+    audit = AuditLog()
+    ce, v = _converged_descent(task, k0, l0, spec, audit)
+    ce.update(ceiling_pass=_passes(v), fail_saturated=bool((not _passes(v)) and ce["saturated"] and v["valid"]),
+              audit_fraction_physics_local=float(audit.summary()["fraction_physics_local"]))
+    return ce
 
 
 def _start_cell(spec):
@@ -204,7 +226,8 @@ def _reference_cell(spec):
     return row
 
 
-_CELLS = {"train": _train_cell, "control": _control_cell, "start": _start_cell, "reference": _reference_cell}
+_CELLS = {"train": _train_cell, "control": _control_cell, "start": _start_cell, "reference": _reference_cell,
+          "ceiling": _ceiling_cell}
 
 
 def run_cell(spec):
@@ -229,14 +252,29 @@ def _safe_cell(spec):
 
 
 def _load_rows(path):
+    """Rows by key; the latest row for a key wins. A line that does not parse (a row cut off mid-write by
+    an interruption, or copied while it was being appended) is skipped, so its cell is simply re-run."""
     rows = {}
     if path and os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             for line in f:
-                if line.strip():
+                if not line.strip():
+                    continue
+                try:
                     r = json.loads(line)
-                    rows[r["key"]] = r                   # the latest row for a key wins
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(r, dict) and "key" in r:
+                    rows[r["key"]] = r
     return rows
+
+
+def _lacks_final_newline(path):
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return False
+    with open(path, "rb") as f:
+        f.seek(-1, os.SEEK_END)
+        return f.read(1) != b"\n"
 
 
 def run_cells(specs, nproc, out_path):
@@ -246,7 +284,11 @@ def run_cells(specs, nproc, out_path):
     todo = [s for s in specs if spec_key(s) not in done]
     rows = dict(done)
     if todo:
+        cut_off = _lacks_final_newline(out_path)
         with open(out_path, "a", encoding="utf-8") as f:
+            if cut_off:
+                f.write("\n")                            # never glue a new row onto a damaged last line
+
             def keep(row):
                 rows[row["key"]] = row
                 f.write(json.dumps(row) + "\n"); f.flush()
@@ -305,6 +347,19 @@ def stage3(cfg=None, **kw):
     specs = _headline(2, 3, ("sequential",), cfg, **kw)
     specs += [{"kind": "start", "family": fam, "seed": s, "n_in": 2}
               for fam in kw.get("families", FAMILY_NAMES) for s in kw.get("seeds", HEADLINE_SEEDS)]
+    return specs
+
+
+def ceiling_recheck(n_in, families=FAMILY_NAMES, seeds=HEADLINE_SEEDS, maxiter=None):
+    """The converged control alone, from every start of the parity-3 (n_in = 3) or XOR (n_in = 2) stage."""
+    stage = {3: 2, 2: 3}[n_in]
+    specs = []
+    for fam in families:
+        for s in seeds:
+            c = {"kind": "ceiling", "stage": stage, "family": fam, "seed": s, "n_in": n_in}
+            if maxiter is not None:
+                c["maxiter"] = maxiter
+            specs.append(c)
     return specs
 
 
@@ -411,9 +466,25 @@ def main(argv=None):
     ap.add_argument("--configs", default=None,
                     help="Stage 1: JSON list of {beta, eta_k, eta_l (or eta for both), epochs, n_ramp}")
     ap.add_argument("--quick", action="store_true", help="smoke-test size (one family, one seed, 3 epochs)")
+    ap.add_argument("--recheck-ceiling", action="store_true",
+                    help="with --stage 2 or 3: run only the converged offline control, from every start")
     args = ap.parse_args(argv)
     out_path = args.out or f"experiment_c_stage{args.stage}_results.jsonl"
     quick = dict(cfg=QUICK, families=("over",), seeds=(7,), maxiter=5) if args.quick else {}
+    if args.recheck_ceiling:
+        if args.stage not in (2, 3):
+            ap.error("--recheck-ceiling needs --stage 2 or 3")
+        kw = dict(families=("over",), seeds=(7,), maxiter=5) if args.quick else {}
+        rows = run_cells(ceiling_recheck({2: 3, 3: 2}[args.stage], **kw), args.nproc, out_path)
+        print("start     seed  pass   sep_oi   task_error  confirmed  restarts_to_confirm  iterations  kappa   valid")
+        for r in sorted(rows, key=lambda r: (r["spec"]["family"], r["spec"]["seed"])):
+            if r.get("error"):
+                print("ERRORED CELL:", r["spec"], "\n", r["error"].strip().splitlines()[-1])
+                continue
+            print(f"  {r['spec']['family']:<9}{r['spec']['seed']:>3}  {str(r['ceiling_pass']):<5}{r['sep_oi']:>+9.4f}"
+                  f"{r['final_error']:>12.2e}  {str(r['confirmed']):<9}{r['confirmations']:>8}{r['nit']:>19}"
+                  f"{r['device']['kappa']:>9.3f}   {r['valid']}")
+        return 1 if any(r.get("error") for r in rows) else 0
     if args.stage == 0:
         specs = stage0()[:2] if args.quick else stage0()
     elif args.stage == 1:

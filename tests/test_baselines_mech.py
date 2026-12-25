@@ -145,10 +145,40 @@ def test_mech_ceiling_with_hook_runs_on_the_snap_device():
 
 def test_ceiling_saturated():
     from baselines import ceiling_saturated
-    assert ceiling_saturated({"converged": True, "loss_trace": [1.0, 0.5]})
-    assert ceiling_saturated({"converged": False, "loss_trace": [1.0, 0.2, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]})
-    assert not ceiling_saturated({"converged": False, "loss_trace": [1.0, 0.8, 0.6, 0.4, 0.3, 0.2, 0.1, 0.05]})
+    flat = [1.0, 0.2, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]
+    falling = [1.0, 0.8, 0.6, 0.4, 0.3, 0.2, 0.1, 0.05]
+    # the optimizer's own CONVERGENCE message is never evidence of saturation (final review, 2026-12-25)
+    assert not ceiling_saturated({"converged": True, "loss_trace": falling})
+    assert not ceiling_saturated({"converged": True, "loss_trace": [1.0, 0.5]})
+    # where a restart from the best point was tried, its outcome decides
+    assert ceiling_saturated({"converged": True, "confirmed": True, "loss_trace": falling})
+    assert not ceiling_saturated({"converged": True, "confirmed": False, "loss_trace": flat})
+    # where none was tried, only a flat trace counts
+    assert ceiling_saturated({"converged": False, "loss_trace": flat})
+    assert not ceiling_saturated({"converged": False, "loss_trace": falling})
     assert not ceiling_saturated({"converged": False, "loss_trace": []})
+
+
+def test_mech_ceiling_confirms_convergence_by_restart():
+    # Final review, 2026-12-25. L-BFGS-B reports CONVERGENCE on a tiny relative decrease of the objective,
+    # which also happens at a non-stationary point. From this start the control stopped after 15 iterations
+    # at task error 0.96 with the driver at its lower bound, on the cloud run and locally; restarted once
+    # from that very point it runs on to error 1e-5 and a device that passes. confirm_tol restarts from the
+    # best point until a restart no longer improves it. (An offline control on an untrained start, pinned
+    # as a regression; it is not a learning run.)
+    from baselines import mech_ceiling, ceiling_saturated
+    from device_protocol import canonical_states
+    from snap_device import family_start
+    from tasks import parity_snap_task
+    task = parity_snap_task()
+    _, k0, l0 = family_start("bistable", 3)
+    hook = lambda net, k, l, patterns, d: canonical_states(net, k, l, patterns, d, steps=8)
+    plain = mech_ceiling(task, k0, l0, maxiter=400, free_states=hook, scale_free=True)
+    assert plain["converged"] and plain["final_error"] > 0.5 and "confirmed" not in plain     # the artifact, pinned
+    sure = mech_ceiling(task, k0, l0, maxiter=400, free_states=hook, scale_free=True, confirm_tol=0.01)
+    assert sure["confirmed"] and sure["confirmations"] >= 1
+    assert sure["final_error"] < 0.01 and sure["nit"] > plain["nit"]
+    assert ceiling_saturated(sure)
 
 
 def test_mech_ceiling_scale_free_does_not_stop_early_on_a_small_loss():

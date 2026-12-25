@@ -127,7 +127,7 @@ def mech_adjoint_gradient(net, k, l, patterns, d, targets):
 
 
 def mech_ceiling(task, k0, l0, maxiter=2000, max_restarts=8, k_min=1e-2, k_max=1e2, l_min=0.1, l_max=5.0,
-                 barrier=10.0, audit=None, free_states=None, scale_free=False):
+                 barrier=10.0, audit=None, free_states=None, scale_free=False, confirm_tol=None):
     """REPRESENTABILITY ceiling for a mechanical task: L-BFGS-B on the implicit adjoint of the per-pattern
     target MSE, run to convergence (restarting from the best solvable point when a line search aborts at
     the stability wall). This is the budget-saturated "can THIS substrate express it?" number the
@@ -143,7 +143,14 @@ def mech_ceiling(task, k0, l0, maxiter=2000, max_restarts=8, k_min=1e-2, k_max=1
     scale_free (default False = the objective above, unchanged): hand the optimizer the loss divided by
     0.5 * mean(target^2), i.e. the normalized task error, which is O(1) at the trivial output. L-BFGS-B's
     stopping tolerances are absolute below a loss of 1, so a task with small targets (the snap device:
-    +/-0.0168, raw loss ~1e-4) otherwise "converges" in a few iterations without moving."""
+    +/-0.0168, raw loss ~1e-4) otherwise "converges" in a few iterations without moving.
+
+    confirm_tol (default None = stop at the optimizer's first CONVERGENCE message, unchanged): L-BFGS-B also
+    reports CONVERGENCE on a tiny relative decrease at a NON-stationary point (2026-12-25: stopped at task
+    error 0.96; one restart from that point reached 1e-5). With a value, every CONVERGENCE is followed by a
+    restart from the best point (fresh quasi-Newton memory) until a restart improves the best loss by no
+    more than confirm_tol (relative). The result then carries confirmed (True if that happened inside the
+    iteration and restart budgets) and confirmations; ceiling_saturated() reads confirmed."""
     from scipy.optimize import minimize
     from mechanical_learning import free_phase_mech, readout, task_targets
     from audit import OFFLINE_GRADIENT
@@ -185,33 +192,53 @@ def mech_ceiling(task, k0, l0, maxiter=2000, max_restarts=8, k_min=1e-2, k_max=1
     x = np.concatenate([np.asarray(k0, float), np.asarray(l0, float)])
     bounds = [(k_min, k_max)] * E + [(l_min, l_max)] * E
     nit = 0; converged = False; restarts = 0
+    confirmed = False; confirmations = 0; prev_best = None
     while nit < maxiter and restarts <= max_restarts:
         res = minimize(f, x, jac=True, method="L-BFGS-B", bounds=bounds,
                        options={"maxiter": maxiter - nit, "maxfun": 4 * (maxiter - nit)})
         nit += int(res.nit)
         if str(res.message).startswith("CONVERGENCE"):
-            converged = True; break
+            converged = True
+            if confirm_tol is None or state["best"] is None:
+                break
+            best = state["best"][0]
+            if prev_best is not None and prev_best - best <= confirm_tol * max(prev_best, 1e-300):
+                confirmed = True; break
+            prev_best = best; confirmations += 1
+            if confirmations > max_restarts:
+                break
+            x = state["best"][1].copy()
+            continue
+        converged = False
         restarts += 1
         if state["best"] is None:
             break
         x = state["best"][1].copy()
     if state["best"] is None:
-        return {"k": np.asarray(k0, float), "l": np.asarray(l0, float), "final_error": float("inf"),
-                "converged": False, "nit": nit, "restarts": restarts, "eval_fail_rate": 1.0, "loss_trace": []}
-    theta = state["best"][1]; k, l = theta[:E], theta[E:]
-    r = np.array([readout(net, x) for x in equilibria(k, l)])
-    return {"k": k, "l": l, "final_error": task_error(r, targets), "readouts": r,
-            "converged": converged, "nit": nit, "restarts": restarts,
-            "eval_fail_rate": state["n_fail"] / max(state["n_eval"], 1), "loss_trace": state["trace"]}
+        out = {"k": np.asarray(k0, float), "l": np.asarray(l0, float), "final_error": float("inf"),
+               "converged": False, "nit": nit, "restarts": restarts, "eval_fail_rate": 1.0, "loss_trace": []}
+    else:
+        theta = state["best"][1]; k, l = theta[:E], theta[E:]
+        r = np.array([readout(net, x) for x in equilibria(k, l)])
+        out = {"k": k, "l": l, "final_error": task_error(r, targets), "readouts": r,
+               "converged": converged, "nit": nit, "restarts": restarts,
+               "eval_fail_rate": state["n_fail"] / max(state["n_eval"], 1), "loss_trace": state["trace"]}
+    if confirm_tol is not None:
+        out.update(confirmed=confirmed, confirmations=confirmations)
+    return out
 
 
 def ceiling_saturated(result, tol=0.02):
     """Budget-saturation test for a converged-descent control (commons foreclosure-can-be-a-budget-artifact;
-    B2's template): the optimizer reported convergence, or the best loss at the end is within `tol`
-    (relative) of the best loss at half the objective evaluations. A NEGATIVE control result counts only
-    if this is True."""
-    if result.get("converged"):
-        return True
+    B2's template). A NEGATIVE control result counts only if this is True.
+    - If the run tried restarts from its best point (mech_ceiling(confirm_tol=...)), saturated means a
+      restart no longer improved it (result["confirmed"]).
+    - Otherwise: the best loss at the end is within `tol` (relative) of the best loss at half the objective
+      evaluations.
+    The optimizer's own CONVERGENCE message is never taken as evidence: L-BFGS-B prints it at
+    non-stationary points too (see mech_ceiling)."""
+    if "confirmed" in result:
+        return bool(result["confirmed"])
     trace = result.get("loss_trace") or []
     if len(trace) < 4:
         return False

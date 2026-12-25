@@ -73,7 +73,7 @@ def test_stage2_requires_a_frozen_configuration(monkeypatch):
 
 def test_stage_spec_counts(monkeypatch):
     s0 = ec.stage0()
-    assert sum(s["kind"] == "reference" for s in s0) == 5
+    assert sum(s["kind"] == "reference" for s in s0) == 7          # five of the pilot + two small-deformation
     assert sum(s["kind"] == "start" for s in s0) == 3 * 8          # three families x (5 headline + 3 tuning seeds)
     cfgs = [{"beta": 0.02, "eta": 1.0, "epochs": 10, "n_ramp": 8}, {"beta": 0.1, "eta": 3.0, "epochs": 10, "n_ramp": 8}]
     s1 = ec.stage1(cfgs)
@@ -100,3 +100,41 @@ def test_reference_cell_and_a_real_process_pool(tmp_path):
     assert all("error" not in r or not r["error"] for r in rows)
     summary = ec.summarize(rows, stage=0)
     assert summary["gates"]["references"] is True
+
+
+def test_resume_survives_a_row_cut_off_mid_write(tmp_path, monkeypatch):
+    # Final review, 2026-12-25: the boot script copies rows.jsonl to S3 while the driver is appending to it,
+    # so a relaunch after a spot interruption can meet a last line cut off mid-write. That line is skipped
+    # and its cell re-run; it must not crash the stage or glue the next row onto the damaged one.
+    calls = []
+
+    def fake(spec):
+        calls.append(spec["seed"])
+        return {"value": spec["seed"]}
+
+    monkeypatch.setattr(ec, "run_cell", fake)
+    specs = [{"kind": "start", "family": "over", "seed": s, "n_in": 3} for s in (11, 12, 13)]
+    out = tmp_path / "rows.jsonl"
+    ec.run_cells(specs[:2], 1, str(out))
+    out.write_bytes(out.read_bytes()[:-40])                # the second row is cut off; no trailing newline
+    calls.clear()
+    rows = ec.run_cells(specs, 1, str(out))
+    assert calls == [12, 13]                               # the damaged cell and the new one; not the intact one
+    assert sorted(r["value"] for r in rows) == [11, 12, 13]
+    calls.clear()
+    assert sorted(r["value"] for r in ec.run_cells(specs, 1, str(out))) == [11, 12, 13] and calls == []
+
+
+def test_ceiling_recheck_cells(tmp_path):
+    # the converged control alone, with restart confirmation, as its own cell kind (post-review supplement)
+    specs = ec.ceiling_recheck(3, families=("over",), seeds=(7,), maxiter=5)
+    assert specs == [{"kind": "ceiling", "stage": 2, "family": "over", "seed": 7, "n_in": 3, "maxiter": 5}]
+    assert len(ec.ceiling_recheck(3)) == 15 and len(ec.ceiling_recheck(2)) == 15
+    rows = ec.run_cells(specs, 1, str(tmp_path / "rows.jsonl"))
+    r = rows[0]
+    assert not r.get("error"), r.get("error")
+    assert isinstance(r["ceiling_pass"], bool) and isinstance(r["confirmed"], bool) and isinstance(r["saturated"], bool)
+    assert r["audit_fraction_physics_local"] == 0.0 and len(r["k"]) == 8
+    out = tmp_path / "cli.jsonl"
+    assert ec.main(["--stage", "2", "--recheck-ceiling", "--quick", "--out", str(out)]) == 0
+    assert _rows(out)[0]["spec"]["kind"] == "ceiling"

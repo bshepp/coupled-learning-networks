@@ -149,3 +149,15 @@ def test_ramp_agreement_on_the_references():
     S = parity_snap_task(d=d)["patterns"]
     assert ramp_agreement(net, k, l, S, d, 8) < 1e-3           # single-valued: any quasi-static move agrees
     assert ramp_agreement(net, k, l, S, d, 24) == 0.0
+
+
+@pytest.mark.parametrize("name", ["REF-small-0.268", "REF-small-0.134"])
+def test_small_deformation_references(name):
+    # Design section 3, item 2: nothing is said about Experiment B's scope until committed, tested code shows
+    # the device separating parity-3 at B's deformation scale (B's foreclosure is at d <= 0.2), with one
+    # state per input. Driver and ground stiffness are 5x the truss's negative stiffness, as at d = 0.6.
+    v, y = _v(name)
+    spec, d, exp = REFERENCES[name]
+    assert v["valid"] and v["n_reachable"] == [1] * 8 and v["n_rest"] == 1 and v["n_folded"] == 0
+    assert v["sep_oi"] == pytest.approx(exp["sep_oi"], rel=0.10) and v["snr_oi"] >= 3.0
+    assert 0.050 < v["sep_oi"] / d < 0.062 and v["min_eig"] > 0          # the same sep/d as REF-single (0.056)
