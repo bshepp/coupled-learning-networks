@@ -1,0 +1,38 @@
+family    presentation seed  class        sep_oi   sep_reset  sep_traj  states  eps_L   kappa   bias
+  bistable per_input      0  PASS         +0.0300   +0.0300   +0.0300     1   +0.076   0.196  +0.015
+  bistable per_input      1  PASS         +0.0302   +0.0302   +0.0302     1   +0.083   0.208  +0.003
+  bistable per_input      2  PASS         +0.0291   +0.0291   +0.0291     1   +0.061   0.259  +0.004
+  bistable per_input      3  PASS         +0.0297   +0.0297   +0.0297     1   +0.065   0.250  -0.012
+  bistable per_input      4  NONE         -0.0062   -0.0062   -0.0062     1   -0.050   0.010  +0.001
+  bistable sequential     0  NONE         -0.0115   -0.0038   -0.0038     2   +0.091   0.010  +0.001
+  bistable sequential     1  INVALID         +nan      +nan   -0.0035     2   +0.104   0.010  -0.005
+  bistable sequential     2  PASS         +0.0291   +0.0291   +0.0291     1   +0.066   0.259  +0.003
+  bistable sequential     3  PASS         +0.0297   +0.0297   +0.0297     1   +0.071   0.249  -0.016
+  bistable sequential     4  PASS         +0.0263   +0.0263   +0.0263     1   +0.095   0.156  -0.023
+  blank    per_input      0  PASS         +0.0335   +0.0335   +0.0335     1   +0.156   1.154  +0.011
+  blank    per_input      1  PASS         +0.0335   +0.0335   +0.0335     1   +0.166   0.916  -0.003
+  blank    per_input      2  PASS         +0.0297   +0.0297   +0.0297     1   +0.111   1.059  -0.006
+  blank    per_input      3  PASS         +0.0333   +0.0333   +0.0333     1   +0.106   0.836  -0.015
+  blank    per_input      4  PASS         +0.0324   +0.0324   +0.0324     1   +0.162   1.040  -0.016
+  blank    sequential     0  PASS         +0.0335   +0.0335   +0.0335     1   +0.156   1.154  +0.011
+  blank    sequential     1  PASS         +0.0335   +0.0335   +0.0335     1   +0.166   0.916  -0.003
+  blank    sequential     2  PASS         +0.0297   +0.0297   +0.0297     1   +0.111   1.059  -0.006
+  blank    sequential     3  PASS         +0.0333   +0.0333   +0.0333     1   +0.106   0.836  -0.015
+  blank    sequential     4  PASS         +0.0324   +0.0324   +0.0324     1   +0.162   1.040  -0.016
+  over     per_input      0  PASS         +0.0335   +0.0335   +0.0335     1   +0.156   1.159  +0.011
+  over     per_input      1  PASS         +0.0334   +0.0334   +0.0334     1   +0.168   0.922  -0.003
+  over     per_input      2  PASS         +0.0299   +0.0299   +0.0299     1   +0.132   1.054  -0.006
+  over     per_input      3  PASS         +0.0335   +0.0335   +0.0335     1   +0.130   0.828  -0.016
+  over     per_input      4  PASS         +0.0320   +0.0320   +0.0320     1   +0.199   1.018  -0.015
+  over     sequential     0  PASS         +0.0335   +0.0335   +0.0335     1   +0.156   1.159  +0.011
+  over     sequential     1  PASS         +0.0334   +0.0334   +0.0334     1   +0.168   0.922  -0.003
+  over     sequential     2  PASS         +0.0299   +0.0299   +0.0299     1   +0.132   1.054  -0.006
+  over     sequential     3  PASS         +0.0335   +0.0335   +0.0335     1   +0.130   0.828  -0.016
+  over     sequential     4  PASS         +0.0320   +0.0320   +0.0320     1   +0.199   1.018  -0.015
+  bistable|per_input     AMBIGUOUS              {'PASS': 4, 'RESET-ONLY': 0, 'HYSTERETIC': 0, 'MARGINAL': 0, 'NONE': 1, 'INVALID': 0}  offline pass 5/5
+  bistable|sequential    AMBIGUOUS              {'PASS': 3, 'RESET-ONLY': 0, 'HYSTERETIC': 0, 'MARGINAL': 0, 'NONE': 1, 'INVALID': 1}  offline pass 5/5
+  blank|per_input        PASS                   {'PASS': 5, 'RESET-ONLY': 0, 'HYSTERETIC': 0, 'MARGINAL': 0, 'NONE': 0, 'INVALID': 0}  offline pass 5/5
+  blank|sequential       PASS                   {'PASS': 5, 'RESET-ONLY': 0, 'HYSTERETIC': 0, 'MARGINAL': 0, 'NONE': 0, 'INVALID': 0}  offline pass 5/5
+  over|per_input         PASS                   {'PASS': 5, 'RESET-ONLY': 0, 'HYSTERETIC': 0, 'MARGINAL': 0, 'NONE': 0, 'INVALID': 0}  offline pass 5/5
+  over|sequential        PASS                   {'PASS': 5, 'RESET-ONLY': 0, 'HYSTERETIC': 0, 'MARGINAL': 0, 'NONE': 0, 'INVALID': 0}  offline pass 5/5
+45 cells, 0 s; rows in results/experiment_c/stage2_rows.jsonl
