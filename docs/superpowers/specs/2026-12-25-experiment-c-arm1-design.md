@@ -512,6 +512,34 @@ number can move) and Experiment C's control uses it. This is the commons lesson
 `foreclosure-can-be-a-budget-artifact` again; B2's scale-free objective was the template and section 9
 should have required it. A unit test pins the artifact and the fix.
 
+**Correction to the opening of this section (2026-12-25, after the independent review).** "None changes a
+threshold, a per-seed class or a verdict row" is too strong. No threshold, class or rule order changed.
+But A6 (a negative control counts only if both control devices validate) and A8 (the control's objective)
+change what can satisfy the UNREACHED-BY-DESCENT row, and A8 was committed after the Stage 1 runs had
+started (no control runs in Stage 1). The verdict function also returns NO-VERDICT for a family with a
+crashed cell or fewer than four seeds, which section 10 does not list. None of this touched a result:
+every family's offline control passed, so no UNREACHED-BY-DESCENT or FORECLOSE-RULE row was in play.
+
+**A9 (2026-12-25, AFTER the headline, from the independent review) — the converged control's convergence
+is confirmed by restart.** A8 fixed the control's scale; it still trusted L-BFGS-B's CONVERGENCE message,
+which the optimizer also prints on a tiny relative decrease at a non-stationary point. In the stored Stage 2
+rows the control from bistable seed 3 stopped after 15 iterations at task error 0.96; restarted from that
+point it reaches 1e-5 and a passing device. `mech_ceiling` now takes `confirm_tol` (default off): after
+every CONVERGENCE it restarts from its best point until a restart improves the best loss by no more than
+that fraction, and `ceiling_saturated` reads the outcome and never the message. Experiment C's control uses
+1 %. The converged control alone was re-run from all 15 parity-3 starts
+(`results/experiment_c/stage2_ceiling_recheck_rows.jsonl`); the stored Stage 2 rows are left as they ran.
+No verdict changes: matched descent already passed from every start. The same review found that the
+driver's resume crashed on a row cut off mid-write; that is fixed and tested.
+
+**A10 (2026-12-25, AFTER the headline, from the independent review) — the small-deformation references
+that section 3 required.** Section 3, item 2 says nothing is restated about Experiment B until committed,
+tested code reproduces the pilot's small-deformation result. Stage 0 did not include it. Two references
+are added, with the driver and ground stiffness at five times the truss's most negative stiffness as in
+REF-single: ε 0.02 at d = 0.268 (sep_oi +0.0153) and ε 0.005 at d = 0.134 (sep_oi +0.0077), each with one
+state per input and one rest state, every parameter inside B's bounds. They are by-construction devices,
+not learning runs. Stage 0's stored rows gained two cells; no other cell was recomputed.
+
 **Additional references.** Lakhani, Potter & Hier, *Electron. Lett.* 24, 681 (1988). Puglisi &
 Truskinovsky, *J. Mech. Phys. Solids* 48, 1 (2000). El Helou et al., *Nature* 608, 699 (2022). Yasuda et
 al., *Nature* 598, 39 (2021). Hexner, arXiv:2012.07036. Arinze, Stern, Nagel & Murugan, arXiv:2206.08886.

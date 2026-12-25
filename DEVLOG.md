@@ -13,8 +13,10 @@ For the verdict registry (provisional):
 - parity-3, one device, inputs in sequence, order-independent readout: **PASS** from blank and from
   over-compressed starts (5/5 seeds each, sep_oi +0.030 to +0.034, 100 % physics-local); **AMBIGUOUS** from a
   bistable soft-driver start (3/5). XOR (secondary): PASS / PASS / AMBIGUOUS (1/5).
-- Consequence for `expressivity-multistability-pincer`: B's foreclosure is specific to the triangulated
-  lattice, not to passive springs or the local rule. Proposed rewording is in the findings (Interpretation 7).
+- Consequence for `expressivity-multistability-pincer`: B's foreclosure is a statement about the 4×4
+  triangulated lattice under the optimizers tried, not about passive spring media: the snap device
+  separates parity-3 with one equilibrium per input at d = 0.134 (by construction; learning was shown at
+  d = 0.6 only). Proposed rewording is in the findings (Interpretation 7), awaiting the owner.
 
 Harvest-ready lessons (each has its evidence in the findings):
 - **A cold start is not a reset.** Applying an input to a snap device's as-built shape in one jump can land
@@ -24,14 +26,20 @@ Harvest-ready lessons (each has its evidence in the findings):
   state each input can be found in (closure over all input-to-input moves from every rest state) and report
   the separation over all of them. A run's own readouts and a lowest-energy readout both answer a
   different question. This is the hysteron literature's transition-graph test applied to a trained device.
-- **An optimizer's stopping tolerance can be a budget artifact too.** L-BFGS-B's tolerances are absolute
-  below a loss of 1. With targets of ±0.0168 the converged control reported convergence after 3 iterations
-  without moving; a saturation test that trusts "converged" would have accepted it. Extends
-  `foreclosure-can-be-a-budget-artifact`: make the control's objective scale-free.
+- **An optimizer's "converged" is not evidence of saturation — twice over.** L-BFGS-B's tolerances are
+  absolute below a loss of 1: with targets of ±0.0168 the converged control reported convergence after 3
+  iterations without moving. With the objective made scale-free it still printed CONVERGENCE at a
+  non-stationary point (task error 0.96; one restart from there reached 1e-5). Extends
+  `foreclosure-can-be-a-budget-artifact`: scale-free objective AND restart from the best point until a
+  restart stops improving; never read the message. The second half was found by an independent review
+  after the headline, not by the author.
 - **A trivial decoupling solution can sit downhill of a multistable start.** From a soft-driver start,
   softening the driver further disconnects the nonlinear element and cuts the error to the output-zero
   level. That is the true gradient direction, so every descent method is exposed to it; which runs escape
   depended on seed, step size and presentation.
+- **A large step size can hide inside a PASS.** The tuning rule (most passing cells, then lowest error)
+  picked η = 2, where even the easy starts pass through error transients of 15–450× before settling; at
+  η ≤ 1 the same starts learn monotonically. Record peak error along the trajectory, not just the end.
 - **Sequential presentation is free when the device is single-valued.** One device shown inputs in random
   order and one private copy per input end at the same parameters to 1e-5.
 - **The rule's name.** Clamping the output a fraction β toward the target is coupled learning; "equals the
@@ -39,7 +47,7 @@ Harvest-ready lessons (each has its evidence in the findings):
 
 Reusable code, not yet promoted: `device_protocol.py` (rest states, quasi-static moves, the validator),
 `device_learning.py` (single-device sequential trainer), `settle(floor_tol=…)`, `mech_ceiling(free_states=…,
-scale_free=…)`, `ceiling_saturated`, `infra/` (staged spot launcher with JSONL resume).
+scale_free=…, confirm_tol=…)`, `ceiling_saturated`, `infra/` (staged spot launcher with JSONL resume).
 
 ## 2026-06-20 — coupled-learning + elastic harness promoted to the commons
 

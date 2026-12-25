@@ -77,12 +77,16 @@ pre-compressed two-bar truss represents parity-3 by construction (hand-built ref
 one state per input). Operated as one device that is shown inputs one after another, and judged by a
 validator that computes every state each input can be found in, the local two-phase rule learns parity-3
 from a device with no pre-compression and from one with twice the right amount: 5 of 5 seeds each,
-order-independent separation +0.030 to +0.034, 100 % physics-local. The rule converges on the hand design
-(mean bar pre-compression 0.10 from both sides). From a *bistable*, soft-driver start the result is
-AMBIGUOUS (3 of 5 seeds): a nearby trivial solution, softening the driver until the snap unit is
-disconnected, is the gradient direction at the start, and whether a run escapes it depends on an early
-large step. XOR (secondary) repeats the pattern. Stages were pre-registered (gates, tuning on separate
-seeds, a frozen configuration, a headline run once); the owner has not yet signed off the design. See
+order-independent separation +0.030 to +0.034, right sign on every input, 100 % physics-local. What it
+learns is mostly one number: the topology and a stiff driver are supplied, and the rule moves the bars'
+mean pre-compression from 0 or 0.20 to 0.10, the value the targets encode. At the frozen step size several
+runs pass through a large early transient; at smaller steps the tuning runs learn without one. From a
+*bistable*, soft-driver start the result is AMBIGUOUS (3 of 5 seeds): a nearby trivial solution, softening
+the driver until the snap unit is disconnected, is the gradient direction at the start, and which runs get
+away from it varied with seed, step size and presentation. XOR (secondary) repeats the pattern. The
+device also separates parity-3 by construction at d = 0.134, inside Experiment B's deformation range.
+Stages were pre-registered (gates, tuning on separate seeds, a frozen configuration, a headline run once)
+and the branch was independently reviewed; the owner has not yet signed off the design. See
 `docs/superpowers/specs/2026-12-25-experiment-c-arm1-findings.md`, the design beside it, and the
 literature review in `reports/`.
 

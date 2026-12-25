@@ -27,6 +27,7 @@ python experiment_b0_anneal.py # annealed read noise, clean vs constant vs annea
 python experiment_a2.py       # Experiment A2: beta-law on a heterogeneous net + Poiseuille headline, ~1 s
 python experiment_b3.py       # Experiment B3: parity-3 vs deformation with multistability MEASURED (multi-start settle), ~2 min
 python experiment_c.py --stage 0 --nproc 2   # Experiment C gates (references, starts, alignment at init), ~3 min
+python experiment_c.py --stage 2 --recheck-ceiling --nproc 2   # the converged offline control alone, from every parity-3 start (~4 CPU-min)
 python experiment_c.py --stage 2 --out results/experiment_c/stage2_rows.jsonl   # re-print the stored headline (cells present are not recomputed)
 python infra/launch_study.py --stage 2 --run NAME --dry-run   # Experiment C on one AWS spot instance (stages 1-3; ~20 CPU-hours in all)
 ```
@@ -123,9 +124,11 @@ init, not at convergence** (commons pattern `alignment-certification`: at a loss
   separation over *every* state each input can be found in (closure over all input-to-input moves). A run's
   own readouts are not evidence. One device, inputs in sequence, is the headline protocol; `train_mech`'s
   one-private-state-per-input is a comparison arm.
-- **Small targets break `mech_ceiling`'s stopping test.** L-BFGS-B's tolerances are absolute below a loss
-  of 1; with targets of ±0.0168 the raw objective "converged" in 3 iterations without moving. Pass
-  `scale_free=True` whenever the raw loss is far below 1 (the default is off so no earlier number moves).
+- **Never read saturation off `mech_ceiling`'s `converged`.** L-BFGS-B's tolerances are absolute below a loss
+  of 1 (with targets of ±0.0168 the raw objective "converged" in 3 iterations without moving), and its
+  CONVERGENCE message also appears at non-stationary points (stopped at error 0.96; one restart reached
+  1e-5). For a negative control pass `scale_free=True` and `confirm_tol=0.01`, and judge it with
+  `ceiling_saturated`. Both options default to off so no earlier number moves.
 - **Experiment C is staged and frozen.** `experiment_c.FROZEN` is the tuned configuration, committed before
   the headline ran; do not edit it to re-run the headline. New runs use new seeds and a new stage or a
   dated amendment in the design. Its rows live in `results/experiment_c/` (committed: they need a cloud run).
