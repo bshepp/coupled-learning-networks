@@ -67,3 +67,85 @@ def test_mech_ceiling_beats_short_gd_on_allostery_and_is_offline():
     assert ceil["final_error"] < 0.5 * gd["final_error"]           # a converged ceiling, not a budget artifact
     assert ceil["final_error"] < 0.1
     assert audit.summary()["counts"] == {OFFLINE_GRADIENT: audit.summary()["total"]}
+
+
+# --- Experiment C: offline controls on the snap device ------------------------------------------------
+def test_adjoint_matches_fd_on_the_snap_device():
+    # Stage 0 gate 3: the implicit adjoint is exact on the pre-compressed device (canonical states)
+    from baselines import mech_readout_adjoint
+    from device_protocol import canonical_states
+    from snap_device import snap_device, REFERENCES
+    from tasks import parity_snap_task
+    spec, d, _ = REFERENCES["REF-single"]
+    net, k, l = snap_device(spec)
+    task = parity_snap_task(d=d)
+    S, y = task["patterns"], task["labels"]
+    t = np.where(y > 0, task["target_pos"], task["target_neg"])
+
+    def loss(kk, ll):
+        xs = canonical_states(net, kk, ll, S, d)
+        r = np.array([readout(net, x) for x in xs])
+        return 0.5 * float(np.mean((r - t) ** 2)), xs, r
+
+    L0, xs, r = loss(k, l)
+    gk, gl = mech_readout_adjoint(net, k, l, S, d, (r - t) / len(S), xs=xs)
+    h = 1e-5
+    for b in range(len(k)):
+        kp = k.copy(); kp[b] += h; km = k.copy(); km[b] -= h
+        assert gk[b] == pytest.approx((loss(kp, l)[0] - loss(km, l)[0]) / (2 * h), rel=2e-3, abs=2e-8)
+        lp = l.copy(); lp[b] += h; lm = l.copy(); lm[b] -= h
+        assert gl[b] == pytest.approx((loss(k, lp)[0] - loss(k, lm)[0]) / (2 * h), rel=2e-3, abs=2e-8)
+
+
+def test_gd_baseline_device_reduces_error_and_is_offline():
+    from baselines import gd_baseline_device
+    from audit import AuditLog
+    from snap_device import family_start
+    from tasks import parity_snap_task
+    task = parity_snap_task()
+    _, k0, l0 = family_start("over", 7)
+    audit = AuditLog()
+    out = gd_baseline_device(task, k0, l0, 40, 1.0, audit=audit)
+    assert out["error_history"][-1] < out["error_history"][0]
+    assert out["final_error"] == out["error_history"][-1]
+    assert audit.summary()["fraction_physics_local"] == 0.0
+    assert np.all(np.isfinite(out["k"])) and np.all(np.isfinite(out["l"])) and out["instability_events"] == 0
+
+
+def test_mech_ceiling_hook_default_is_todays_code_path():
+    from baselines import mech_ceiling
+    from tasks import allostery_mech_task
+    task = allostery_mech_task(rows=3, cols=3, d_max=0.05, ratio=0.5, n_samples=4, seed=0)
+    net = task["net"]
+    rng = np.random.default_rng(0)
+    k0 = rng.uniform(0.5, 2.0, len(net.edges)); l0 = default_rest_lengths(net)
+    a = mech_ceiling(task, k0, l0, maxiter=25)
+    b = mech_ceiling(task, k0, l0, maxiter=25, free_states=None)
+    assert np.array_equal(a["k"], b["k"]) and np.array_equal(a["l"], b["l"]) and a["final_error"] == b["final_error"]
+    assert len(a["loss_trace"]) > 0 and all(x >= y for x, y in zip(a["loss_trace"], a["loss_trace"][1:]))
+
+
+def test_mech_ceiling_with_hook_runs_on_the_snap_device():
+    from baselines import mech_ceiling
+    from device_protocol import canonical_states
+    from snap_device import family_start
+    from tasks import parity_snap_task
+    task = parity_snap_task()
+    _, k0, l0 = family_start("over", 7)
+    calls = {"n": 0}
+
+    def hook(net, k, l, patterns, d):
+        calls["n"] += 1
+        return canonical_states(net, k, l, patterns, d, steps=8)
+
+    out = mech_ceiling(task, k0, l0, maxiter=15, free_states=hook)
+    assert calls["n"] > 0 and np.isfinite(out["final_error"])
+    assert len(out["loss_trace"]) > 0 and out["loss_trace"][-1] <= out["loss_trace"][0]
+
+
+def test_ceiling_saturated():
+    from baselines import ceiling_saturated
+    assert ceiling_saturated({"converged": True, "loss_trace": [1.0, 0.5]})
+    assert ceiling_saturated({"converged": False, "loss_trace": [1.0, 0.2, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]})
+    assert not ceiling_saturated({"converged": False, "loss_trace": [1.0, 0.8, 0.6, 0.4, 0.3, 0.2, 0.1, 0.05]})
+    assert not ceiling_saturated({"converged": False, "loss_trace": []})
