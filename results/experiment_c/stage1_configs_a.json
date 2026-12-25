@@ -1,0 +1,18 @@
+[
+  {"beta": 0.02, "eta": 0.3, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.02, "eta": 1.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.02, "eta": 3.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.02, "eta": 10.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.1, "eta": 0.3, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.1, "eta": 1.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.1, "eta": 3.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.1, "eta": 10.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.3, "eta": 0.3, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.3, "eta": 1.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.3, "eta": 3.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.3, "eta": 10.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.1, "eta_k": 0.1, "eta_l": 1.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.1, "eta_k": 1.0, "eta_l": 0.1, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.1, "eta_k": 0.0, "eta_l": 1.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.1, "eta_k": 1.0, "eta_l": 0.0, "epochs": 2000, "n_ramp": 8}
+]
