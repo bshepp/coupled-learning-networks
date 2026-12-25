@@ -150,7 +150,12 @@ Levenberg–Marquardt minimizer (`settle()`), counts rescues separately, and **m
 4. **Experiment C** — *design draft written 2026-11-06* (`2026-11-06-experiment-c-design.md`); first
    blocker closed by `mechanical_solver.settle()`; **first-step measurement done 2026-11-08**: on a 4-node
    snap device the two-phase rule learns a bistable switch by folding the wrong well away and snapping the
-   state to the right one (ρ ≈ 1 in both wells, ~0.5 near the fold). Arm 1 is worth a full plan. **Fast/slow two-timescale
+   state to the right one (ρ ≈ 1 in both wells, ~0.5 near the fold). Arm 1 is worth a full plan.
+   **Arm 1 done 2026-12-25** (`2026-12-25-experiment-c-arm1-findings.md`): on a 9-node device with one
+   pre-compressed truss the local rule learns parity-3 order-independently — PASS from blank and
+   over-compressed starts (5/5 seeds each), AMBIGUOUS from a bistable soft-driver start (3/5; a decoupling
+   plateau). Open: owner sign-off of the design, the wording of B's scope, read noise on this device, a
+   remedial rule for the bistable start, multi-unit devices. Arm 2 below is untouched. **Fast/slow two-timescale
    elastic medium (H4).** *(B2 adds a second candidate C:
    elements bistable by design, with a rule that tolerates multistability — since B2 shows the
    parity-increasing direction IS the buckling direction, an escape on this medium must embrace
