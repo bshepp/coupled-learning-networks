@@ -36,7 +36,11 @@ from tasks import parity_snap_task, classify_c_seed, verdict_c
 
 # The Stage 1 outcome: {"beta", "eta_k", "eta_l", "epochs", "n_ramp"}. None until tuning is decided; set
 # (and committed) BEFORE Stage 2 is run.
-FROZEN = None
+# Frozen 2026-12-25 from 24 configurations x 9 tuning cells (seeds 100-102; results/experiment_c/
+# stage1a_rows.jsonl.gz, stage1b_rows.jsonl.gz) by the pre-registered rule -- most cells meeting the per-seed
+# PASS conditions (8 of 9), then lower median final task error (4.6e-3). The 8-step training move agrees
+# with the 24-step move to 1.4e-7 on every tuning cell of this configuration.
+FROZEN = {"beta": 0.5, "eta_k": 2.0, "eta_l": 2.0, "epochs": 2000, "n_ramp": 8}
 
 HEADLINE_SEEDS = (0, 1, 2, 3, 4)
 TUNING_SEEDS = (100, 101, 102)
