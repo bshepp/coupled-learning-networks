@@ -274,3 +274,92 @@ def verdict_b0_anneal(err_annealed, err_clean, err_constant, help_factor=0.5, sa
     else:
         out["status"] = "NOISE-HURTS"
     return out
+
+
+# --- Experiment C: learning parity on the snap-unit device, order-independently ----------------------
+def parity_snap_task(n_in=3, d=None, target=0.0168):
+    """Parity of n_in +/-1 inputs on the one-snap-unit device (snap_device.py): n_in = 3 is the headline
+    task, n_in = 2 is XOR. Same dict shape and bit order as parity3_mech_task. Targets are +/-0.0168 for
+    the positive / negative class -- the reference devices' class levels -- at d = 0.6 (n_in = 3) or
+    0.4 (n_in = 2). The net's geometry is fixed; a run's parameters come from snap_device.family_start."""
+    from snap_device import snap_device, DeviceSpec
+    net, _, _ = snap_device(DeviceSpec(n_in=n_in))
+    patterns = np.array([[1 - 2 * ((i >> b) & 1) for b in range(n_in)] for i in range(2 ** n_in)], float)
+    labels = np.prod(patterns, axis=1)
+    if d is None:
+        d = {3: 0.6, 2: 0.4}[n_in]
+    return {"net": net, "patterns": patterns, "labels": labels, "d": d, "n_in": n_in,
+            "target_pos": +target, "target_neg": -target}
+
+
+def classify_c_seed(row, floor=1e-3, k=3.0):
+    """Pre-registered per-seed class for Experiment C (first match). row: valid, sep_oi (order-independent
+    separation), sep_reset_best (best separation when every input is applied from one rest state),
+    sep_traj (the training run's own final readouts), n_reachable (states per input).
+      INVALID     the validator could not evaluate the device (never read as a failure to learn)
+      PASS        sep_oi / floor >= k
+      RESET-ONLY  sep_reset_best / floor >= k
+      HYSTERETIC  sep_traj / floor >= k AND some input has more than one reachable state
+      MARGINAL    sep_oi / floor >= 1
+      NONE        otherwise
+    A device with one state per input has sep_reset_best = sep_oi, so RESET-ONLY and HYSTERETIC both
+    require history dependence; a weak single-valued result is MARGINAL or NONE."""
+    if not row["valid"]:
+        return "INVALID"
+    if row["sep_oi"] / floor >= k:
+        return "PASS"
+    if row["sep_reset_best"] / floor >= k:
+        return "RESET-ONLY"
+    if row["sep_traj"] / floor >= k and max(row["n_reachable"]) > 1:
+        return "HYSTERETIC"
+    if row["sep_oi"] / floor >= 1.0:
+        return "MARGINAL"
+    return "NONE"
+
+
+C_CLASSES = ("PASS", "RESET-ONLY", "HYSTERETIC", "MARGINAL", "NONE", "INVALID")
+C_STATUSES = ("PASS", "HYSTERETIC", "FORECLOSE-RULE", "UNREACHED-BY-DESCENT", "AMBIGUOUS", "NO-VERDICT")
+
+
+def verdict_c(rows):
+    """Pre-registered verdict for Experiment C, per (family, presentation). rows: one dict per seed with
+    family, presentation, cls (classify_c_seed), offline_pass (offline descent from the same start reaches
+    a device meeting the PASS conditions), offline_fail_saturated (it does not, and the converged control
+    is budget-saturated), audit_physical, error (a traceback if the cell crashed). With n seeds and
+    majority = n // 2 + 1 (first match):
+      NO-VERDICT            fewer than four seeds, or any cell errored
+      PASS                  every seed PASS and the headline audit is physical on both axes
+      AMBIGUOUS             two or more seeds INVALID
+      HYSTERETIC            at least a majority of seeds RESET-ONLY or HYSTERETIC
+      FORECLOSE-RULE        at least four valid seeds, every valid seed NONE, offline descent passes on a majority
+      UNREACHED-BY-DESCENT  at least four valid seeds, every valid seed NONE, offline descent fails,
+                            saturated, on every seed
+      AMBIGUOUS             anything else
+    An INVALID seed is never counted as a seed that failed to learn."""
+    out = {}
+    for key in sorted({(r["family"], r["presentation"]) for r in rows}):
+        rs = [r for r in rows if (r["family"], r["presentation"]) == key]
+        n = len(rs)
+        majority = n // 2 + 1
+        counts = {c: sum(1 for r in rs if r.get("cls") == c) for c in C_CLASSES}
+        valid = [r for r in rs if r.get("cls") != "INVALID"]
+        all_none = len(valid) >= 4 and all(r.get("cls") == "NONE" for r in valid)
+        n_off_pass = sum(1 for r in rs if r.get("offline_pass"))
+        n_off_sat = sum(1 for r in rs if r.get("offline_fail_saturated"))
+        if n < 4 or any(r.get("error") for r in rs):
+            status = "NO-VERDICT"
+        elif counts["PASS"] == n and all(r.get("audit_physical") for r in rs):
+            status = "PASS"
+        elif counts["INVALID"] >= 2:
+            status = "AMBIGUOUS"
+        elif counts["RESET-ONLY"] + counts["HYSTERETIC"] >= majority:
+            status = "HYSTERETIC"
+        elif all_none and n_off_pass >= majority:
+            status = "FORECLOSE-RULE"
+        elif all_none and n_off_sat == n:
+            status = "UNREACHED-BY-DESCENT"
+        else:
+            status = "AMBIGUOUS"
+        out[f"{key[0]}|{key[1]}"] = {"status": status, "n": n, "counts": counts,
+                                     "offline_pass": n_off_pass, "offline_fail_saturated": n_off_sat}
+    return out

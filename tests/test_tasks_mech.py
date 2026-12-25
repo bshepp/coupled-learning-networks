@@ -140,3 +140,80 @@ def test_verdict_b0_anneal_branches():
     assert verdict_b0_anneal([1e-3, 2e-3], [1e-2, 1e-2], [5e-2, 5e-2])["status"] == "NOISE-HELPS"
     assert verdict_b0_anneal([1.5e-2, 1e-2], [1e-2, 1e-2], [5e-2, 5e-2])["status"] == "NOISE-NEUTRAL"
     assert verdict_b0_anneal([1e-1, 1e-1], [1e-2, 1e-2], [5e-2, 5e-2])["status"] == "NOISE-HURTS"
+
+
+# --- Experiment C: snap-device parity task, per-seed classes, verdict_c ------------------------------
+def test_parity_snap_task_shapes():
+    from tasks import parity_snap_task
+    t = parity_snap_task()
+    assert t["patterns"].shape == (8, 3) and t["n_in"] == 3 and t["d"] == 0.6
+    assert list(t["labels"]) == [1, -1, -1, 1, -1, 1, 1, -1]
+    assert np.array_equal(t["patterns"], parity3_mech_task()["patterns"])      # same bit order as B
+    assert t["target_pos"] == 0.0168 and t["target_neg"] == -0.0168
+    assert t["net"].x0.shape == (9, 2)
+    t2 = parity_snap_task(n_in=2)
+    assert t2["patterns"].shape == (4, 2) and t2["d"] == 0.4 and list(t2["labels"]) == [1, -1, -1, 1]
+    assert parity_snap_task(d=0.7)["d"] == 0.7
+
+
+def _seed_row(valid=True, sep_oi=-0.01, sep_reset_best=None, sep_traj=None, n_reachable=None):
+    return {"valid": valid, "sep_oi": sep_oi,
+            "sep_reset_best": sep_oi if sep_reset_best is None else sep_reset_best,
+            "sep_traj": sep_oi if sep_traj is None else sep_traj,
+            "n_reachable": [1] * 8 if n_reachable is None else n_reachable}
+
+
+def test_classify_c_seed_first_match():
+    from tasks import classify_c_seed as c
+    two = [1, 2, 2, 1, 2, 1, 1, 1]
+    assert c(_seed_row(valid=False, sep_oi=float("nan"))) == "INVALID"
+    assert c(_seed_row(sep_oi=0.0336)) == "PASS"
+    assert c(_seed_row(sep_oi=0.003)) == "PASS"                                 # exactly 3x the floor
+    assert c(_seed_row(sep_oi=-0.01, sep_reset_best=0.02, n_reachable=two)) == "RESET-ONLY"
+    assert c(_seed_row(sep_oi=-0.01, sep_reset_best=-0.01, sep_traj=0.02, n_reachable=two)) == "HYSTERETIC"
+    # a weak but single-valued result is not hysteresis (the reviewer's catch): MARGINAL or NONE
+    assert c(_seed_row(sep_oi=0.002, sep_traj=0.002)) == "MARGINAL"
+    assert c(_seed_row(sep_oi=0.0005, sep_traj=0.0005)) == "NONE"
+    assert c(_seed_row(sep_oi=-0.01, sep_traj=0.02)) == "NONE"                  # one state per input: no history
+    assert c(_seed_row(sep_oi=-0.01, sep_traj=0.002, n_reachable=two)) == "NONE"   # below the floor
+
+
+def _cell(classes, offline_pass=False, offline_sat=False, audit=True, family="blank", pres="sequential",
+          error=None):
+    return [{"family": family, "presentation": pres, "seed": s, "cls": cl, "offline_pass": offline_pass,
+             "offline_fail_saturated": offline_sat, "audit_physical": audit, "error": error}
+            for s, cl in enumerate(classes)]
+
+
+def test_verdict_c_branches():
+    from tasks import verdict_c
+    key = "blank|sequential"
+    st = lambda rows: verdict_c(rows)[key]["status"]
+    assert st(_cell(["PASS"] * 5)) == "PASS"
+    assert st(_cell(["PASS"] * 5, audit=False)) == "AMBIGUOUS"                  # a PASS needs a physical audit
+    assert st(_cell(["PASS"] * 4 + ["MARGINAL"])) == "AMBIGUOUS"
+    assert st(_cell(["INVALID", "INVALID", "NONE", "NONE", "NONE"], offline_pass=True)) == "AMBIGUOUS"
+    assert st(_cell(["HYSTERETIC", "RESET-ONLY", "HYSTERETIC", "NONE", "PASS"])) == "HYSTERETIC"
+    assert st(_cell(["NONE"] * 5, offline_pass=True)) == "FORECLOSE-RULE"
+    # an INVALID seed is never counted as a seed that failed to learn, but four valid NONE seeds suffice
+    assert st(_cell(["INVALID"] + ["NONE"] * 4, offline_pass=True)) == "FORECLOSE-RULE"
+    assert st(_cell(["NONE"] * 5, offline_sat=True)) == "UNREACHED-BY-DESCENT"
+    assert st(_cell(["NONE"] * 5)) == "AMBIGUOUS"                               # negative control not saturated
+    assert st(_cell(["NONE"] * 4 + ["MARGINAL"], offline_pass=True)) == "AMBIGUOUS"
+    assert st(_cell(["NONE"] * 5, offline_pass=True, error="Traceback ...")) == "NO-VERDICT"
+    assert st(_cell(["NONE"] * 3, offline_pass=True)) == "NO-VERDICT"           # fewer than four seeds
+    assert st(_cell(["PASS"] * 4)) == "PASS"                                    # four remaining seeds (XOR stage)
+    out = verdict_c(_cell(["PASS"] * 5) + _cell(["NONE"] * 5, offline_pass=True, family="over"))
+    assert set(out) == {"blank|sequential", "over|sequential"}
+    assert out["over|sequential"]["counts"]["NONE"] == 5 and out["over|sequential"]["n"] == 5
+
+
+def test_verdict_c_majority_of_offline_controls():
+    from tasks import verdict_c
+    rows = _cell(["NONE"] * 5)
+    for r, ok in zip(rows, [True, True, True, False, False]):
+        r["offline_pass"] = ok
+    assert verdict_c(rows)["blank|sequential"]["status"] == "FORECLOSE-RULE"    # 3 of 5
+    for r, ok in zip(rows, [True, True, False, False, False]):
+        r["offline_pass"] = ok
+    assert verdict_c(rows)["blank|sequential"]["status"] == "AMBIGUOUS"         # 2 of 5
