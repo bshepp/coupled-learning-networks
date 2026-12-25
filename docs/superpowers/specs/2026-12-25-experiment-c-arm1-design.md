@@ -432,7 +432,7 @@ control, provided no offline gradient can reach the headline function.
 ## 18. Amendments
 
 Dated additions. Nothing above is edited; where an amendment changes how a sentence above is read, it
-says which. Amendments A1–A7 were committed before the Stage 1 configuration was frozen and before any
+says which. Amendments A1–A8 were committed before the Stage 1 configuration was frozen and before any
 headline (seeds 0–4) learning run existed. None changes a threshold, a per-seed class or a verdict row.
 
 **A1 (2026-12-25) — where the trainer lives.** Section 12 placed the sequential trainer in
@@ -501,6 +501,16 @@ per input. From the bistable start it lowers the driver stiffness from 0.047 to 
 the readouts go to about zero (task error 1.0) and a folded state becomes reachable, so the validator
 returns INVALID. Under the table of section 10 two or more such seeds make that family AMBIGUOUS. The table is not
 changed; the findings will report what the rule did to the device whatever the validator returns.
+
+**A8 (2026-12-25) — the converged control's objective is scale-free.** Found on scratch seed 7 before any
+control had run on a tuning or headline seed. `mech_ceiling` hands L-BFGS-B the raw loss
+0.5·mean((r − t)²). With targets of ±0.0168 that loss is about 1e-4, below the optimizer's absolute stopping
+tolerances: from the bistable start it reported convergence after 3 iterations at task error 1.15, having
+barely moved, and the saturation test of section 9 would have accepted that as "descent fails, saturated".
+`mech_ceiling` now takes `scale_free=True` (the loss divided by 0.5·mean(t²); default off, so no earlier
+number can move) and Experiment C's control uses it. This is the commons lesson
+`foreclosure-can-be-a-budget-artifact` again; B2's scale-free objective was the template and section 9
+should have required it. A unit test pins the artifact and the fix.
 
 **Additional references.** Lakhani, Potter & Hier, *Electron. Lett.* 24, 681 (1988). Puglisi &
 Truskinovsky, *J. Mech. Phys. Solids* 48, 1 (2000). El Helou et al., *Nature* 608, 699 (2022). Yasuda et
