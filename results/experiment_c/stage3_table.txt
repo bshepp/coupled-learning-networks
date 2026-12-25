@@ -1,0 +1,20 @@
+family    presentation seed  class        sep_oi   sep_reset  sep_traj  states  eps_L   kappa   bias
+  bistable sequential     0  NONE         -0.0133   -0.0039   -0.0039     2   +0.098   0.010  -0.007
+  bistable sequential     1  NONE         -0.0128   -0.0037   -0.0037     2   +0.111   0.010  +0.005
+  bistable sequential     2  NONE         -0.0023   -0.0023   -0.0023     1   +0.006   0.010  -0.023
+  bistable sequential     3  PASS         +0.0306   +0.0306   +0.0306     1   +0.077   0.152  +0.104
+  bistable sequential     4  NONE         -0.0061   -0.0061   -0.0061     1   -0.068   0.010  +0.046
+  blank    sequential     0  PASS         +0.0327   +0.0327   +0.0327     1   +0.094   1.165  +0.096
+  blank    sequential     1  PASS         +0.0325   +0.0325   +0.0325     1   +0.091   0.936  +0.091
+  blank    sequential     2  PASS         +0.0333   +0.0333   +0.0333     1   +0.104   1.065  +0.122
+  blank    sequential     3  PASS         +0.0336   +0.0336   +0.0336     1   +0.099   0.838  +0.131
+  blank    sequential     4  PASS         +0.0328   +0.0328   +0.0328     1   +0.105   1.050  +0.098
+  over     sequential     0  PASS         +0.0328   +0.0328   +0.0328     1   +0.103   1.163  +0.099
+  over     sequential     1  PASS         +0.0327   +0.0327   +0.0327     1   +0.097   0.936  +0.093
+  over     sequential     2  PASS         +0.0328   +0.0328   +0.0328     1   +0.103   1.061  +0.104
+  over     sequential     3  PASS         +0.0335   +0.0335   +0.0335     1   +0.095   0.833  +0.106
+  over     sequential     4  PASS         +0.0325   +0.0325   +0.0325     1   +0.115   1.029  +0.080
+  bistable|sequential    AMBIGUOUS              {'PASS': 1, 'RESET-ONLY': 0, 'HYSTERETIC': 0, 'MARGINAL': 0, 'NONE': 4, 'INVALID': 0}  offline pass 5/5
+  blank|sequential       PASS                   {'PASS': 5, 'RESET-ONLY': 0, 'HYSTERETIC': 0, 'MARGINAL': 0, 'NONE': 0, 'INVALID': 0}  offline pass 5/5
+  over|sequential        PASS                   {'PASS': 5, 'RESET-ONLY': 0, 'HYSTERETIC': 0, 'MARGINAL': 0, 'NONE': 0, 'INVALID': 0}  offline pass 5/5
+45 cells, 0 s; rows in results/experiment_c/stage3_rows.jsonl
