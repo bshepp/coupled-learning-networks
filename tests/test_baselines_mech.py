@@ -149,3 +149,22 @@ def test_ceiling_saturated():
     assert ceiling_saturated({"converged": False, "loss_trace": [1.0, 0.2, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]})
     assert not ceiling_saturated({"converged": False, "loss_trace": [1.0, 0.8, 0.6, 0.4, 0.3, 0.2, 0.1, 0.05]})
     assert not ceiling_saturated({"converged": False, "loss_trace": []})
+
+
+def test_mech_ceiling_scale_free_does_not_stop_early_on_a_small_loss():
+    # 2026-12-25: with targets of +/-0.0168 the raw loss is ~1e-4, far below L-BFGS-B's absolute stopping
+    # tolerances, so the raw objective "converges" after 3 iterations from the bistable start without
+    # moving. A negative control read off that would be a budget artifact (commons
+    # foreclosure-can-be-a-budget-artifact). The scale-free objective keeps descending.
+    from baselines import mech_ceiling
+    from device_protocol import canonical_states
+    from snap_device import family_start
+    from tasks import parity_snap_task
+    task = parity_snap_task()
+    _, k0, l0 = family_start("bistable", 7)
+    hook = lambda net, k, l, patterns, d: canonical_states(net, k, l, patterns, d, steps=8)
+    raw = mech_ceiling(task, k0, l0, maxiter=40, free_states=hook)
+    sf = mech_ceiling(task, k0, l0, maxiter=40, free_states=hook, scale_free=True)
+    assert raw["converged"] and raw["nit"] <= 5                    # the artifact, pinned
+    assert sf["nit"] > raw["nit"] and sf["final_error"] < raw["final_error"]
+    assert len(sf["loss_trace"]) > len(raw["loss_trace"])

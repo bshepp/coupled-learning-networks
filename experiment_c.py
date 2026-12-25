@@ -154,6 +154,7 @@ def _control_cell(spec):
                             n_ramp=int(spec["n_ramp"]), order_seed=spec["seed"], audit=audit)
     v_gd = validate_device(net, gd["k"], gd["l"], S, y, d, floor=FLOOR)
     ceil = mech_ceiling(task, k0, l0, maxiter=int(spec.get("maxiter", CEILING_MAXITER)), audit=audit,
+                        scale_free=True,     # raw loss ~1e-4: the raw objective stops early (see its test)
                         free_states=lambda n, kk, ll, P, dd: canonical_states(n, kk, ll, P, dd, steps=8))
     v_ce = validate_device(net, ceil["k"], ceil["l"], S, y, d, floor=FLOOR)
     saturated = ceiling_saturated(ceil)

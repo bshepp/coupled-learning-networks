@@ -127,7 +127,7 @@ def mech_adjoint_gradient(net, k, l, patterns, d, targets):
 
 
 def mech_ceiling(task, k0, l0, maxiter=2000, max_restarts=8, k_min=1e-2, k_max=1e2, l_min=0.1, l_max=5.0,
-                 barrier=10.0, audit=None, free_states=None):
+                 barrier=10.0, audit=None, free_states=None, scale_free=False):
     """REPRESENTABILITY ceiling for a mechanical task: L-BFGS-B on the implicit adjoint of the per-pattern
     target MSE, run to convergence (restarting from the best solvable point when a line search aborts at
     the stability wall). This is the budget-saturated "can THIS substrate express it?" number the
@@ -138,7 +138,12 @@ def mech_ceiling(task, k0, l0, maxiter=2000, max_restarts=8, k_min=1e-2, k_max=1
     place of the internal cold-start free phase (Experiment C: a snap device must be evaluated at states
     reached quasi-statically from a rest state, device_protocol.canonical_states). None = the code path
     above, unchanged. The result carries loss_trace (best loss so far after each objective evaluation) for
-    ceiling_saturated()."""
+    ceiling_saturated().
+
+    scale_free (default False = the objective above, unchanged): hand the optimizer the loss divided by
+    0.5 * mean(target^2), i.e. the normalized task error, which is O(1) at the trivial output. L-BFGS-B's
+    stopping tolerances are absolute below a loss of 1, so a task with small targets (the snap device:
+    +/-0.0168, raw loss ~1e-4) otherwise "converges" in a few iterations without moving."""
     from scipy.optimize import minimize
     from mechanical_learning import free_phase_mech, readout, task_targets
     from audit import OFFLINE_GRADIENT
@@ -146,6 +151,7 @@ def mech_ceiling(task, k0, l0, maxiter=2000, max_restarts=8, k_min=1e-2, k_max=1
     net, patterns, d = task["net"], task["patterns"], task["d"]
     targets = task_targets(task); P = len(patterns); E = len(net.edges)
     state = {"last_ok": None, "best": None, "n_fail": 0, "n_eval": 0, "trace": []}
+    scale = 1.0 / (0.5 * float(np.mean(np.asarray(targets, float) ** 2)) + 1e-300) if scale_free else 1.0
 
     def equilibria(k, l):
         if free_states is not None:
@@ -166,7 +172,7 @@ def mech_ceiling(task, k0, l0, maxiter=2000, max_restarts=8, k_min=1e-2, k_max=1
             if state["last_ok"] is None:
                 return 1e3, np.zeros_like(theta)
             t_ok, L_ok = state["last_ok"]; dt = theta - t_ok
-            return L_ok + barrier * float(dt @ dt) + 1e-3, 2.0 * barrier * dt
+            return scale * L_ok + barrier * float(dt @ dt) + 1e-3, 2.0 * barrier * dt
         if audit is not None:
             audit.record(OFFLINE_GRADIENT, 2 * E)
         L = 0.5 * float(np.mean((r - targets) ** 2))
@@ -174,7 +180,7 @@ def mech_ceiling(task, k0, l0, maxiter=2000, max_restarts=8, k_min=1e-2, k_max=1
         if state["best"] is None or L < state["best"][0]:
             state["best"] = (L, theta.copy())
         state["trace"].append(state["best"][0])
-        return L, np.concatenate([gk, gl])
+        return scale * L, scale * np.concatenate([gk, gl])
 
     x = np.concatenate([np.asarray(k0, float), np.asarray(l0, float)])
     bounds = [(k_min, k_max)] * E + [(l_min, l_max)] * E
