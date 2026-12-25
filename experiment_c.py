@@ -29,12 +29,13 @@ import numpy as np
 from audit import AuditLog
 from snap_device import snap_device, REFERENCES, FAMILIES, family_start, BOND
 from device_protocol import (validate_device, multistart_minima, parameter_tolerance, canonical_states,
-                             loop_width)
+                             loop_width, ramp_agreement)
 from device_learning import train_mech_device, init_alignment, same_branch_nudge
 from baselines import gd_baseline_device, mech_ceiling, ceiling_saturated
 from tasks import parity_snap_task, classify_c_seed, verdict_c
 
-# The Stage 1 outcome. None until tuning is decided; set (and committed) BEFORE Stage 2 is run.
+# The Stage 1 outcome: {"beta", "eta_k", "eta_l", "epochs", "n_ramp"}. None until tuning is decided; set
+# (and committed) BEFORE Stage 2 is run.
 FROZEN = None
 
 HEADLINE_SEEDS = (0, 1, 2, 3, 4)
@@ -45,7 +46,17 @@ FLOOR, SNR = 1e-3, 3.0
 ALIGN_BETA, ALIGN_SIGN, ALIGN_RHO = 0.002, 0.95, 0.9      # Stage 0 gate 4 (blank and over families)
 REFERENCE_REL = 0.10                                       # Stage 0 gate 1: values within 10 % of the pilot
 CEILING_MAXITER = 2000
-QUICK = {"beta": 0.1, "eta": 1.0, "epochs": 3, "n_ramp": 8}      # --quick: smoke tests only
+QUICK = {"beta": 0.1, "eta_k": 1.0, "eta_l": 1.0, "epochs": 3, "n_ramp": 8}      # --quick: smoke tests only
+CONFIG_KEYS = ("beta", "eta_k", "eta_l", "epochs", "n_ramp")
+
+
+def _config(cfg):
+    """Normalise a configuration: `eta` is shorthand for eta_k = eta_l."""
+    c = dict(cfg)
+    if "eta" in c:
+        eta = c.pop("eta")
+        c.setdefault("eta_k", eta); c.setdefault("eta_l", eta)
+    return {q: c[q] for q in CONFIG_KEYS}
 
 
 def spec_key(spec):
@@ -89,7 +100,7 @@ def _train_cell(spec):
     net, S, y, d = task["net"], task["patterns"], task["labels"], task["d"]
     _, k0, l0 = family_start(spec["family"], spec["seed"], n_in=spec["n_in"])
     audit = AuditLog()
-    out = train_mech_device(task, k0, l0, float(spec["beta"]), float(spec["eta"]), float(spec["eta"]),
+    out = train_mech_device(task, k0, l0, float(spec["beta"]), float(spec["eta_k"]), float(spec["eta_l"]),
                             int(spec["epochs"]), presentation=spec["presentation"],
                             n_ramp=int(spec["n_ramp"]), order_seed=spec["seed"], audit=audit)
     k, l = out["k"], out["l"]
@@ -111,13 +122,13 @@ def _train_cell(spec):
                error_history=out["error_history"][::max(1, len(out["error_history"]) // 200)],
                sep_history=out["sep_history"][::max(1, len(out["sep_history"]) // 200)],
                param_history=[[e, kk, ll] for e, kk, ll in out["param_history"]])
-    # the training move (n_ramp steps) must agree with the validator's 24-step move (design section 8)
-    if int(spec["n_ramp"]) != 24:
-        vr = validate_device(net, k, l, S, y, d, floor=FLOOR, steps=int(spec["n_ramp"]))
-        row["ramp_agrees"] = bool(vr["valid"] == v["valid"] and vr["n_reachable"] == v["n_reachable"]
-                                  and (not v["valid"] or abs(vr["sep_oi"] - v["sep_oi"]) < 1e-4))
-    else:
-        row["ramp_agrees"] = True
+    # the training move (n_ramp steps) must agree with the 24-step move to 1e-3 (design section 8);
+    # nan (no closed reachable set to test on) is recorded and reads as "not shown to agree"
+    try:
+        row["ramp_max_diff"] = 0.0 if int(spec["n_ramp"]) == 24 else ramp_agreement(net, k, l, S, d, int(spec["n_ramp"]))
+    except RuntimeError:
+        row["ramp_max_diff"] = float("nan")
+    row["ramp_agrees"] = bool(row["ramp_max_diff"] <= 1e-3)
     # does a device that became order-independent stay so under continued training? (three checkpoints)
     hist = out["param_history"]
     row["checkpoints"] = []
@@ -139,7 +150,7 @@ def _control_cell(spec):
     net, S, y, d = task["net"], task["patterns"], task["labels"], task["d"]
     _, k0, l0 = family_start(spec["family"], spec["seed"], n_in=spec["n_in"])
     audit = AuditLog()
-    gd = gd_baseline_device(task, k0, l0, int(spec["epochs"]), float(spec["eta"]),
+    gd = gd_baseline_device(task, k0, l0, int(spec["epochs"]), float(spec["eta_k"]), lr_l=float(spec["eta_l"]),
                             n_ramp=int(spec["n_ramp"]), order_seed=spec["seed"], audit=audit)
     v_gd = validate_device(net, gd["k"], gd["l"], S, y, d, floor=FLOOR)
     ceil = mech_ceiling(task, k0, l0, maxiter=int(spec.get("maxiter", CEILING_MAXITER)), audit=audit,
@@ -254,9 +265,8 @@ def stage0():
 
 
 def _train_spec(cfg, family, presentation, seed, n_in, stage):
-    return {"kind": "train", "stage": stage, "family": family, "presentation": presentation, "seed": seed,
-            "n_in": n_in, "beta": cfg["beta"], "eta": cfg["eta"], "epochs": cfg["epochs"],
-            "n_ramp": cfg["n_ramp"]}
+    return dict({"kind": "train", "stage": stage, "family": family, "presentation": presentation,
+                 "seed": seed, "n_in": n_in}, **_config(cfg))
 
 
 def stage1(configs):
@@ -268,12 +278,14 @@ def _headline(n_in, stage, presentations, cfg=None, families=FAMILY_NAMES, seeds
     cfg = FROZEN if cfg is None else cfg
     if cfg is None:
         raise RuntimeError("no frozen configuration: Stage 1 must be decided and FROZEN committed first")
+    cfg = _config(cfg)
     specs = [_train_spec(cfg, fam, pres, s, n_in, stage)
              for fam in families for pres in presentations for s in seeds]
     for fam in families:
         for s in seeds:
             c = {"kind": "control", "stage": stage, "family": fam, "seed": s, "n_in": n_in,
-                 "eta": cfg["eta"], "epochs": cfg["epochs"], "n_ramp": cfg["n_ramp"]}
+                 "eta_k": cfg["eta_k"], "eta_l": cfg["eta_l"], "epochs": cfg["epochs"],
+                 "n_ramp": cfg["n_ramp"]}
             if maxiter is not None:
                 c["maxiter"] = maxiter
             specs.append(c)
@@ -310,7 +322,7 @@ def summarize(rows, stage):
         configs = {}
         for r in rows:
             s = r["spec"]
-            key = json.dumps({q: s[q] for q in ("beta", "eta", "epochs", "n_ramp")}, sort_keys=True)
+            key = json.dumps({q: s[q] for q in CONFIG_KEYS}, sort_keys=True)
             configs.setdefault(key, []).append(r)
         ranking = []
         for key, rs in configs.items():
@@ -320,7 +332,8 @@ def summarize(rows, stage):
                             "n_pass": sum(r["cls"] == "PASS" for r in good),
                             "classes": {c: sum(r["cls"] == c for r in good) for c in sorted({r["cls"] for r in good})},
                             "median_final_error": float(np.median(errs)) if errs else float("nan"),
-                            "ramp_agrees": all(r.get("ramp_agrees") for r in good)})
+                            "ramp_agrees": all(r.get("ramp_agrees") for r in good),
+                            "cpu_hours": sum(r.get("elapsed_s", 0.0) for r in rs) / 3600.0})
         ranking.sort(key=lambda c: (-c["n_pass"], c["median_final_error"], c["config"]["epochs"]))
         out["ranking"] = ranking
     else:
@@ -390,7 +403,8 @@ def main(argv=None):
     ap.add_argument("--stage", type=int, required=True, choices=(0, 1, 2, 3))
     ap.add_argument("--nproc", type=int, default=1)
     ap.add_argument("--out", default=None)
-    ap.add_argument("--configs", default=None, help="Stage 1: JSON list of {beta, eta, epochs, n_ramp}")
+    ap.add_argument("--configs", default=None,
+                    help="Stage 1: JSON list of {beta, eta_k, eta_l (or eta for both), epochs, n_ramp}")
     ap.add_argument("--quick", action="store_true", help="smoke-test size (one family, one seed, 3 epochs)")
     args = ap.parse_args(argv)
     out_path = args.out or f"experiment_c_stage{args.stage}_results.jsonl"

@@ -8,6 +8,7 @@ from device_protocol import (relax, is_folded, rest_states, move, reachable_stat
                              validate_device, multistart_minima, loop_width, parameter_tolerance)
 from mechanical_learning import _input_clamp, readout
 from snap_device import DeviceSpec, snap_device, REFERENCES, NODE, family_start
+from tasks import parity_snap_task
 
 
 def _patterns(n):
@@ -139,3 +140,12 @@ def test_parameter_tolerance_shape():
     assert out["fraction"][0.001] == 1.0                           # a 0.1 % perturbation changes nothing
     assert 0.0 <= out["fraction"][0.1] <= 1.0
     assert out["tolerance"] in (0.0, 0.001, 0.1)
+
+
+def test_ramp_agreement_on_the_references():
+    from device_protocol import ramp_agreement
+    spec, d, _ = REFERENCES["REF-single"]
+    net, k, l = snap_device(spec)
+    S = parity_snap_task(d=d)["patterns"]
+    assert ramp_agreement(net, k, l, S, d, 8) < 1e-3           # single-valued: any quasi-static move agrees
+    assert ramp_agreement(net, k, l, S, d, 24) == 0.0

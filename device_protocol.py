@@ -108,6 +108,25 @@ def reachable_states(net, k, l, patterns, d, steps=24, tol=1e-3, cap=40, first=N
     return states, closed
 
 
+def ramp_agreement(net, k, l, patterns, d, n_ramp, steps=24, tol=1e-3, cap=40):
+    """Design section 8's check that a training move of n_ramp steps is quasi-static enough: for every
+    reachable state and every input-to-input move from it (a superset of any epoch's moves), the state
+    reached in n_ramp steps against the state reached in `steps` steps. Returns the largest coordinate
+    difference (nan if the device has no closed reachable set); agreement means <= 1e-3."""
+    states, closed = reachable_states(net, k, l, patterns, d, steps=steps, tol=tol, cap=cap)
+    if not closed or not any(states):
+        return float("nan")
+    worst = 0.0
+    for p, xs in enumerate(states):
+        for x in xs:
+            for q in range(len(patterns)):
+                if q != p:
+                    a = move(net, k, l, x, patterns[p], patterns[q], d, n_ramp)
+                    b = move(net, k, l, x, patterns[p], patterns[q], d, steps)
+                    worst = max(worst, float(np.max(np.abs(a - b))))
+    return worst
+
+
 def canonical_states(net, k, l, patterns, d, steps=24):
     """One defined state per input for offline evaluation: the lowest-energy rest state moved to each
     input. Raises RuntimeError if the device has no unfolded rest state."""

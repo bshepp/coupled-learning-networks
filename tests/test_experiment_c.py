@@ -24,6 +24,7 @@ def test_smoke_valid_statuses(tmp_path):
         assert r["cls"] in C_CLASSES
         assert r["audit_fraction_physics_local"] == 1.0 and r["audit_physical"] is True
         assert len(r["k"]) == 8 and len(r["l"]) == 8
+        assert isinstance(r["ramp_agrees"], bool) and "ramp_max_diff" in r
     for r in control:
         assert isinstance(r["offline_pass"], bool) and isinstance(r["offline_fail_saturated"], bool)
         assert r["audit_fraction_physics_local"] == 0.0   # the controls are offline, in their own log
@@ -52,7 +53,7 @@ def test_jsonl_resume_skips_finished_cells(tmp_path, monkeypatch):
 def test_worker_error_is_recorded_and_blocks_the_verdict(tmp_path):
     # Review Focus 4: an unexpected exception in a cell is a row with a traceback, never a physics result
     bad = {"kind": "train", "family": "over", "presentation": "sequential", "seed": 7, "n_in": 3,
-           "beta": "not-a-number", "eta": 1.0, "epochs": 2, "n_ramp": 8, "stage": 2}
+           "beta": "not-a-number", "eta_k": 1.0, "eta_l": 1.0, "epochs": 2, "n_ramp": 8, "stage": 2}
     rows = ec.run_cells([bad], 1, str(tmp_path / "rows.jsonl"))
     assert "Traceback" in rows[0]["error"]
     summary = ec.summarize(rows, stage=2)
@@ -78,10 +79,12 @@ def test_stage_spec_counts(monkeypatch):
     s1 = ec.stage1(cfgs)
     assert len(s1) == 2 * 3 * 3 and all(s["kind"] == "train" and s["seed"] in (100, 101, 102) for s in s1)
     assert all(s["presentation"] == "sequential" for s in s1)
-    monkeypatch.setattr(ec, "FROZEN", {"beta": 0.1, "eta": 1.0, "epochs": 10, "n_ramp": 8})
+    assert all(s["eta_k"] == s["eta_l"] for s in s1) and all("eta" not in s for s in s1)   # shorthand expanded
+    monkeypatch.setattr(ec, "FROZEN", {"beta": 0.1, "eta_k": 1.0, "eta_l": 0.5, "epochs": 10, "n_ramp": 8})
     s2 = ec.stage2()
     assert sum(s["kind"] == "train" for s in s2) == 30 and sum(s["kind"] == "control" for s in s2) == 15
     assert {s["seed"] for s in s2} == {0, 1, 2, 3, 4}
+    assert all(s["eta_k"] == 1.0 and s["eta_l"] == 0.5 for s in s2)       # the controls are matched too
     s3 = ec.stage3()
     assert all(s["n_in"] == 2 for s in s3) and sum(s["kind"] == "train" for s in s3) == 15
     assert len({ec.spec_key(s) for s in s0 + s1 + s2 + s3}) == len(s0 + s1 + s2 + s3)      # keys are unique

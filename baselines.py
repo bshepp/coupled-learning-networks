@@ -251,10 +251,11 @@ def gd_baseline_mech(task, k0, l0, epochs, lr, k_min=1e-2, k_max=1e2, l_min=0.1,
 
 # --- Experiment C: matched-budget descent on a device operated quasi-statically -----------------------
 def gd_baseline_device(task, k0, l0, epochs, lr, n_ramp=8, order_seed=0, k_min=1e-2, k_max=1e2, l_min=0.1,
-                       l_max=5.0, audit=None):
+                       l_max=5.0, audit=None, lr_l=None):
     """Matched-budget offline control for device_learning.train_mech_device (sequential presentation): the
     same single-device loop, the same seeded input orders and the same epochs, with no nudge; per epoch the
-    update is -lr * the adjoint gradient of 0.5 * mean_p (r_p - t_p)^2 at the epoch's free states.
+    update is -lr * the adjoint gradient of 0.5 * mean_p (r_p - t_p)^2 at the epoch's free states
+    (lr for k; lr_l for l, default lr -- matched to the headline's eta_k, eta_l).
     OFFLINE_GRADIENT (keep its audit log separate from the headline's). An epoch in which a relaxation
     raises is counted (instability_events) and its update skipped."""
     from device_protocol import relax, move, rest_states
@@ -264,6 +265,7 @@ def gd_baseline_device(task, k0, l0, epochs, lr, n_ramp=8, order_seed=0, k_min=1
     net, patterns, d = task["net"], task["patterns"], task["d"]
     targets = task_targets(task); P = len(patterns); E = len(net.edges)
     k = np.array(k0, float); l = np.array(l0, float)
+    lr_l = lr if lr_l is None else lr_l
     rng = np.random.default_rng(order_seed)
     rests = rest_states(net, k, l)
     if not rests:
@@ -283,7 +285,7 @@ def gd_baseline_device(task, k0, l0, epochs, lr, n_ramp=8, order_seed=0, k_min=1
         if ok:
             gk, gl = mech_readout_adjoint(net, k, l, patterns, d, (r - targets) / P, xs=xs)
             k = np.clip(k - lr * gk, k_min, k_max)
-            l = np.clip(l - lr * gl, l_min, l_max)
+            l = np.clip(l - lr_l * gl, l_min, l_max)
             if audit is not None:
                 audit.record(OFFLINE_GRADIENT, 2 * E)
             error_history.append(task_error(r, targets))
