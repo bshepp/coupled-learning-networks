@@ -87,9 +87,10 @@ def train_mech_device(task, k0, l0, beta, eta_k, eta_l, epochs, presentation="se
                     x_start = xs[p]
                 xf, info_f = relax(net, k, l, clamp, x_start)          # the free state, with its margin
                 x_n, r = _nudged(net, k, l, patterns[p], d, targets[p], beta, xf)
-                ddk, ddl = local_update_mech(net, k, l, xf, x_n, beta, eta_k, eta_l, audit=audit)
                 if sequential:
                     x_rel, _ = relax(net, k, l, clamp, x_n)            # release: relax from the nudged state
+                # last in the trial, so that the audit log counts an update only if the trial is kept
+                ddk, ddl = local_update_mech(net, k, l, xf, x_n, beta, eta_k, eta_l, audit=audit)
             except RuntimeError:
                 instability_events += 1
                 continue

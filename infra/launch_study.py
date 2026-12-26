@@ -8,16 +8,22 @@ Usage:
     python infra/launch_study.py --stage 1 --configs stage1_configs_a.json --run stage1a
     python infra/launch_study.py --stage 2 --run stage2 [--on-demand] [--hours 2]
 
-A launch first copies the runtime modules (and the configs file) to s3://BUCKET/PREFIX/code/RUN/, so the
-code a run used stays beside its results. Results: s3://BUCKET/PREFIX/out/RUN/rows.jsonl and run.log,
-streamed every 30 s. Re-launching the same --run resumes: finished cells are not recomputed.
+A launch first copies the runtime modules (and the configs file) to s3://BUCKET/PREFIX/code/RUN/, with a
+CODE_VERSION file naming the commit they are; the driver stamps that onto every row it writes. A launch is
+refused unless the Python files are exactly a commit (--allow-dirty overrides, and the rows then say so):
+re-launching a --run replaces the code stored beside it, so the commit in each row is the lasting record.
+Results: s3://BUCKET/PREFIX/out/RUN/rows.jsonl and run.log, streamed every 30 s. Re-launching the same
+--run resumes: finished cells are not recomputed.
 The instance terminates itself on exit and, whatever happens, after --hours.
 """
 import argparse
 import base64
 import json
 import os
+import re
 import subprocess
+import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -38,6 +44,18 @@ MODULES = ["experiment_c.py", "audit.py", "baselines.py", "coupled_learning.py",
            "snap_device.py", "solver.py", "spring_network.py", "tasks.py"]
 
 
+# --run and the configs file's name are written into the boot script, which a root shell executes.
+SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def code_version():
+    """The commit of the code about to be uploaded (experiment_c.code_version holds the one definition)."""
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    from experiment_c import code_version as version
+    return version(ROOT)
+
+
 def job_name(stage):
     return f"coupled-learning-experiment-c-stage{stage}"
 
@@ -53,12 +71,16 @@ def render_userdata(stage, run, extra="", watchdog_s=7200):
     return text
 
 
-def upload_code(run, configs=None):
-    files = [os.path.join(ROOT, m) for m in MODULES] + ([configs] if configs else [])
-    for src in files:
-        dst = f"s3://{BUCKET}/{PREFIX}/code/{run}/{os.path.basename(src)}"
-        print(f"upload {os.path.basename(src)} -> {dst}")
-        subprocess.run(["aws", "s3", "cp", src, dst, "--only-show-errors"], check=True)
+def upload_code(run, configs=None, version="unknown"):
+    with tempfile.TemporaryDirectory() as tmp:
+        stamp = os.path.join(tmp, "CODE_VERSION")       # read by experiment_c.code_version on the instance
+        with open(stamp, "w", encoding="utf-8") as f:
+            f.write(version + "\n")
+        files = [os.path.join(ROOT, m) for m in MODULES] + ([configs] if configs else []) + [stamp]
+        for src in files:
+            dst = f"s3://{BUCKET}/{PREFIX}/code/{run}/{os.path.basename(src)}"
+            print(f"upload {os.path.basename(src)} -> {dst}")
+            subprocess.run(["aws", "s3", "cp", src, dst, "--only-show-errors"], check=True)
 
 
 def main(argv=None):
@@ -70,6 +92,8 @@ def main(argv=None):
     ap.add_argument("--instance-type", default=INSTANCE_TYPE)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--on-demand", action="store_true", help="on-demand instead of spot")
+    ap.add_argument("--allow-dirty", action="store_true",
+                    help="launch even if the Python files are not exactly a commit (rows are stamped +dirty)")
     args = ap.parse_args(argv)
 
     run = args.run or f"stage{args.stage}"
@@ -77,6 +101,9 @@ def main(argv=None):
         raise SystemExit("--run must be letters, digits, - or _")
     if args.stage == 1 and not args.configs:
         raise SystemExit("--stage 1 needs --configs")
+    if args.configs and not SAFE_NAME.fullmatch(os.path.basename(args.configs)):
+        raise SystemExit("--configs: the file's own name must be letters, digits, . - or _ "
+                         "(it is written into the boot script)")
     extra = f"--configs {os.path.basename(args.configs)}" if args.configs else ""
     userdata = render_userdata(args.stage, run, extra, int(args.hours * 3600))
     market = "on-demand" if args.on_demand else "SPOT"
@@ -87,7 +114,12 @@ def main(argv=None):
         print(f"  code -> s3://{BUCKET}/{PREFIX}/code/{run}/ ; results -> s3://{BUCKET}/{PREFIX}/out/{run}/")
         return 0
 
-    upload_code(run, args.configs)
+    version = code_version()
+    if not args.allow_dirty and not re.fullmatch(r"[0-9a-f]{40}", version):
+        raise SystemExit(f"the code to upload is not a clean commit ({version}). Commit first, so that every "
+                         "row can name the code that produced it, or pass --allow-dirty.")
+    print(f"code version {version}")
+    upload_code(run, args.configs, version)
     cmd = [
         "aws", "ec2", "run-instances",
         "--image-id", AMI,

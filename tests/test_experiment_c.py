@@ -2,6 +2,9 @@
 """Smoke tests for the Experiment C driver. They assert VALID statuses and the audit invariant, never an
 outcome (pre-registration discipline)."""
 import json
+import os
+import re
+import threading
 import pytest
 import experiment_c as ec
 from tasks import C_STATUSES, C_CLASSES
@@ -138,3 +141,67 @@ def test_ceiling_recheck_cells(tmp_path):
     out = tmp_path / "cli.jsonl"
     assert ec.main(["--stage", "2", "--recheck-ceiling", "--quick", "--out", str(out)]) == 0
     assert _rows(out)[0]["spec"]["kind"] == "ceiling"
+
+
+def test_rows_record_the_code_version(tmp_path, monkeypatch):
+    # Final review, 2026-12-25: a row did not say which code produced it
+    monkeypatch.setattr(ec, "run_cell", lambda spec: {"value": spec["seed"]})
+    specs = [{"kind": "start", "family": "over", "seed": s, "n_in": 3} for s in (11, 12, 13)]
+    out = tmp_path / "rows.jsonl"
+    monkeypatch.setattr(ec, "code_version", lambda: "aaaa")
+    ec.run_cells(specs[:2], 1, str(out))
+    monkeypatch.setattr(ec, "code_version", lambda: "bbbb")
+    rows = ec.run_cells(specs, 1, str(out))
+    assert [r["code_version"] for r in rows] == ["aaaa", "aaaa", "bbbb"]     # a finished row keeps its own
+    assert [r["code_version"] for r in _rows(out)] == ["aaaa", "aaaa", "bbbb"]
+
+
+def test_code_version_sources(tmp_path):
+    assert re.fullmatch(r"[0-9a-f]{40}(\+dirty)?", ec.code_version())        # in a checkout: the commit
+    assert ec.code_version(str(tmp_path)) == "unknown"                        # no checkout, no stamp
+    (tmp_path / "CODE_VERSION").write_text("0123abc\n", encoding="utf-8")
+    assert ec.code_version(str(tmp_path)) == "0123abc"                        # on the instance: the launcher's stamp
+
+
+def _dies_on_seed_13(spec):
+    """A pool worker whose process vanishes mid-cell, as under the operating system's out-of-memory killer."""
+    if spec["seed"] == 13:
+        os._exit(3)
+    return {"value": spec["seed"], "spec": spec, "key": ec.spec_key(spec), "elapsed_s": 0.0}
+
+
+# (the fork warning is about this test's own watchdog thread, on Linux; the driver has no threads)
+@pytest.mark.filterwarnings("ignore:.*multi-threaded, use of fork.*:DeprecationWarning")
+def test_a_worker_that_dies_is_recorded_and_does_not_hang_the_stage(tmp_path):
+    # Final review, 2026-12-25: multiprocessing.Pool never returns when a worker process is killed mid-cell,
+    # so one dead worker held the stage (and a paid instance) until the watchdog. The dead cell is now an
+    # errored row and every other cell still runs.
+    specs = [{"kind": "start", "family": "over", "seed": s, "n_in": 3} for s in (11, 12, 13, 14, 15)]
+    out = tmp_path / "rows.jsonl"; got = {}
+
+    def run():
+        try:
+            got["rows"] = ec.run_cells(specs, 2, str(out), worker=_dies_on_seed_13)
+        except BaseException as e:                         # noqa: BLE001 -- re-raised in the test thread
+            got["raised"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start(); t.join(150)
+    assert not t.is_alive(), "run_cells did not return after a worker process died"
+    if "raised" in got:
+        raise got["raised"]
+    by = {r["spec"]["seed"]: r for r in got["rows"]}
+    assert sorted(by) == [11, 12, 13, 14, 15]
+    assert "died" in by[13]["error"] and "exit code 3" in by[13]["error"]
+    assert all(by[s]["value"] == s and not by[s].get("error") for s in (11, 12, 14, 15))
+    assert ec.exit_code(got["rows"], {"stage": 2}) == 1
+    assert len(_rows(out)) == 5                            # the errored row is on disk too; a re-run retries it
+
+
+def test_main_exits_nonzero_when_a_cell_errors(tmp_path, monkeypatch, capsys):
+    def boom(spec):
+        raise KeyError("a bug in a cell")
+
+    monkeypatch.setattr(ec, "run_cell", boom)
+    assert ec.main(["--stage", "2", "--quick", "--nproc", "1", "--out", str(tmp_path / "rows.jsonl")]) == 1
+    assert "ERRORED" in capsys.readouterr().out

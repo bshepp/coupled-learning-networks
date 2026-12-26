@@ -1,4 +1,5 @@
 # tests/test_baselines_mech.py
+import os
 import numpy as np
 import pytest
 from spring_network import SpringNetwork, triangulated_lattice, default_rest_lengths, dof
@@ -198,3 +199,44 @@ def test_mech_ceiling_scale_free_does_not_stop_early_on_a_small_loss():
     assert raw["converged"] and raw["nit"] <= 5                    # the artifact, pinned
     assert sf["nit"] > raw["nit"] and sf["final_error"] < raw["final_error"]
     assert len(sf["loss_trace"]) > len(raw["loss_trace"])
+
+
+# --- mech_ceiling's default path against the code as it was before Experiment C -----------------------
+def _default_path_cases():
+    """(name, task, k0, l0, maxiter): two well-conditioned cases and two near-buckling ones that make the
+    optimizer restart. On the machine this was written on, between them they left mech_ceiling's loop by
+    every exit (converged at once, budget spent, converged after a restart, restarts spent)."""
+    from tasks import allostery_mech_task, parity3_mech_task
+    t = allostery_mech_task(3, 3, d_max=0.1, ratio=1.2, n_samples=4)
+    yield "converges at once", t, np.ones(len(t["net"].edges)), default_rest_lengths(t["net"]), 200
+    yield "iteration budget runs out", t, np.ones(len(t["net"].edges)), default_rest_lengths(t["net"]), 5
+    for name, d, seed in (("restarts, d 0.3", 0.3, 0), ("restarts, d 0.4", 0.4, 2)):
+        t = parity3_mech_task(4, 4, d=d, seed=seed); net = t["net"]; rng = np.random.default_rng(seed)
+        yield (name, t, rng.uniform(0.5, 2.0, len(net.edges)),
+               default_rest_lengths(net) * rng.uniform(0.9, 1.1, len(net.edges)), 40)
+
+
+def test_mech_ceiling_default_path_is_the_code_before_experiment_c():
+    # Experiment C gave mech_ceiling three options (free_states, scale_free, confirm_tol) and rewrote its
+    # loop; B0's ceiling numbers rest on the default path being untouched. This runs the function as it was
+    # before (a frozen copy of the old file, tests/data/baselines_at_eb642de.py) beside the current one and
+    # asks for the same answer to the last bit. Old and new run on the same machine, so the comparison holds
+    # on any platform; stored expected numbers would not (near buckling the iteration count itself differs
+    # between Windows and Linux builds of the same numpy).
+    import importlib.util
+    import baselines
+    spec = importlib.util.spec_from_file_location(
+        "baselines_at_eb642de", os.path.join(os.path.dirname(__file__), "data", "baselines_at_eb642de.py"))
+    before = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(before)
+    outcomes = set()
+    for name, task, k0, l0, maxiter in _default_path_cases():
+        old = before.mech_ceiling(task, k0, l0, maxiter=maxiter)
+        new = baselines.mech_ceiling(task, k0, l0, maxiter=maxiter)
+        for key in ("nit", "restarts", "converged", "final_error", "eval_fail_rate"):
+            assert new[key] == old[key], (name, key)
+        assert np.array_equal(new["k"], old["k"]) and np.array_equal(new["l"], old["l"]), name
+        assert np.array_equal(new["readouts"], old["readouts"]), name
+        assert "confirmed" not in new                                 # only a confirm_tol run carries it
+        outcomes.add((bool(old["converged"]), old["restarts"] > 0))
+    assert {(True, False), (False, True)} <= outcomes                 # at least: converged at once, and not

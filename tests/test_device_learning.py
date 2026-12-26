@@ -109,3 +109,30 @@ def test_same_branch_nudge_on_the_single_valued_reference():
     net, k, l = snap_device(spec)
     out = same_branch_nudge(parity_snap_task(d=d), k, l, betas=(0.01, 0.1, 1.0))
     assert out == [1.0] * 8                 # one equilibrium per input: any nudge releases back to it
+
+
+def test_a_discarded_trial_is_not_audited(monkeypatch):
+    # Final review, 2026-12-25: the update was recorded in the audit log before the nudge was released; if
+    # the release relaxation then raised, the trial was thrown away but stayed in the log. An update is
+    # counted only when it is kept.
+    task = parity_snap_task(); net = task["net"]
+    _, k0, l0 = family_start("over", SCRATCH_SEED)
+    real = dl_mod.relax
+    seen = {"after_nudge": False, "releases": 0}
+
+    def release_fails_every_third_time(net_, k, l, clamp, x_init):
+        is_release = seen["after_nudge"]              # the relaxation after a nudged one is the release
+        seen["after_nudge"] = net_.output_dof in clamp
+        if is_release:
+            seen["releases"] += 1
+            if seen["releases"] % 3 == 0:
+                raise RuntimeError("no minimum")
+        return real(net_, k, l, clamp, x_init)
+
+    monkeypatch.setattr(dl_mod, "relax", release_fails_every_third_time)
+    audit = AuditLog(); epochs = 3
+    out = train_mech_device(task, k0, l0, 0.1, 1.0, 1.0, epochs, audit=audit)
+    assert seen["releases"] == epochs * 8 and out["instability_events"] == epochs * 8 // 3
+    kept = epochs * 8 - out["instability_events"]
+    assert audit.summary()["total"] == kept * 2 * len(net.edges)     # k and l of every bond, per kept trial
+    assert audit.summary()["fraction_physics_local"] == 1.0

@@ -19,9 +19,12 @@ finishes only the missing cells (a spot interruption loses nothing).
     python experiment_c.py --stage 1 --configs stage1_configs_a.json --nproc 32
     python experiment_c.py --stage 2 --nproc 32"""
 import argparse
+import collections
 import json
 import multiprocessing as mp
+import multiprocessing.connection
 import os
+import subprocess
 import sys
 import time
 import traceback
@@ -251,6 +254,108 @@ def _safe_cell(spec):
     return row
 
 
+def code_version(root=None):
+    """Which code this is, stamped onto every row: the commit of the checkout this file sits at the top
+    of, with '+dirty' if any Python file there differs from that commit or is untracked. Failing that
+    (an instance has no checkout), the stamp the launcher left beside the uploaded code, CODE_VERSION.
+    Failing that, 'unknown'."""
+    root = root or os.path.dirname(os.path.abspath(__file__))
+    try:
+        res = subprocess.run(["git", "-C", root, "rev-parse", "--show-toplevel", "HEAD"],
+                             capture_output=True, text=True, timeout=60)
+        lines = res.stdout.split("\n")
+        if res.returncode == 0 and len(lines) >= 2 and os.path.samefile(lines[0], root):
+            dirty = subprocess.run(["git", "-C", root, "status", "--porcelain", "--", "*.py"],
+                                   capture_output=True, text=True, timeout=60)
+            return lines[1].strip() + ("+dirty" if dirty.returncode != 0 or dirty.stdout.strip() else "")
+    except (OSError, subprocess.SubprocessError):
+        pass                                             # no git here
+    stamp = os.path.join(root, "CODE_VERSION")
+    if os.path.exists(stamp):
+        with open(stamp, encoding="utf-8") as f:
+            return f.read().strip() or "unknown"
+    return "unknown"
+
+
+def _pool_worker(conn, worker):
+    """One pool process. Cells arrive one at a time over its own pipe, so the parent always knows which
+    cell a process holds."""
+    while True:
+        try:
+            spec = conn.recv()
+        except (EOFError, OSError):
+            return                                       # the parent is gone
+        if spec is None:
+            return
+        conn.send(worker(spec))
+
+
+def _run_pool(todo, nproc, keep, worker):
+    """Run the cells on nproc processes, calling keep(row) as each finishes. Unlike multiprocessing.Pool,
+    this returns when a worker process is killed mid-cell (the operating system's out-of-memory killer, for
+    one): Pool loses the cell and waits for it for ever, which held a stage until the instance's watchdog.
+    Here the cell a dead process held becomes an errored row -- re-run on the next launch, like any errored
+    cell -- and a new process takes its place."""
+    ctx = mp.get_context("spawn" if sys.platform == "win32" else "fork")
+    queue = collections.deque(todo)
+    live = {}                                            # process -> (its pipe, the cell it holds, since when)
+
+    def give(p, conn):
+        spec = queue.popleft()
+        try:
+            conn.send(spec)
+        except OSError:                                  # the process is already gone: the cell was not started
+            queue.appendleft(spec)
+            return False
+        live[p] = (conn, spec, time.time())
+        return True
+
+    def start():
+        ours, theirs = ctx.Pipe()
+        p = ctx.Process(target=_pool_worker, args=(theirs, worker), daemon=True)
+        p.start()
+        theirs.close()                                   # only the child holds its end: its death closes the pipe
+        if not give(p, ours):
+            raise RuntimeError("a pool process exited before it could be given a cell")
+
+    def retire(p, conn):
+        live.pop(p, None)
+        try:
+            conn.send(None)
+        except OSError:
+            pass
+        conn.close()
+        p.join()
+
+    try:
+        while live or queue:
+            while queue and len(live) < nproc:
+                start()
+            mp.connection.wait([c for c, _, _ in live.values()] + [p.sentinel for p in live], timeout=60)
+            for p, (conn, spec, t0) in list(live.items()):
+                alive = p.is_alive()                     # read BEFORE the pipe: a row sent just before dying is kept
+                answered = False
+                try:
+                    if conn.poll():
+                        row = conn.recv(); answered = True
+                except (EOFError, OSError):
+                    pass
+                if answered:
+                    keep(row)
+                    if not (queue and give(p, conn)):
+                        retire(p, conn)
+                elif not alive:
+                    p.join()
+                    keep({"error": f"worker process died (exit code {p.exitcode}) while it held this cell and "
+                                   "left no traceback; the usual cause is the operating system killing it "
+                                   "(out of memory)",
+                          "spec": spec, "key": spec_key(spec), "elapsed_s": time.time() - t0})
+                    retire(p, conn)
+    finally:
+        for p, (conn, _, _) in list(live.items()):       # only on an exception: nothing is left running
+            p.terminate(); p.join(); conn.close()
+
+
 def _load_rows(path):
     """Rows by key; the latest row for a key wins. A line that does not parse (a row cut off mid-write by
     an interruption, or copied while it was being appended) is skipped, so its cell is simply re-run."""
@@ -277,9 +382,11 @@ def _lacks_final_newline(path):
         return f.read(1) != b"\n"
 
 
-def run_cells(specs, nproc, out_path):
+def run_cells(specs, nproc, out_path, worker=_safe_cell):
     """Run the cells not already finished in out_path (JSONL), appending each row as it completes.
-    Errored rows are re-run. Returns the latest row for every requested spec."""
+    Errored rows are re-run. Returns the latest row for every requested spec. Each new row is stamped with
+    the code version that produced it. `worker` is replaced only by tests (a top-level function: it is
+    sent to other processes)."""
     done = {key: r for key, r in _load_rows(out_path).items() if not r.get("error")}
     todo = [s for s in specs if spec_key(s) not in done]
     rows = dict(done)
@@ -289,17 +396,17 @@ def run_cells(specs, nproc, out_path):
             if cut_off:
                 f.write("\n")                            # never glue a new row onto a damaged last line
 
+            version = code_version()
+
             def keep(row):
+                row["code_version"] = version
                 rows[row["key"]] = row
                 f.write(json.dumps(row) + "\n"); f.flush()
             if nproc <= 1:
                 for s in todo:
-                    keep(_safe_cell(s))
+                    keep(worker(s))
             else:
-                ctx = mp.get_context("spawn" if sys.platform == "win32" else "fork")
-                with ctx.Pool(min(nproc, len(todo))) as pool:
-                    for row in pool.imap_unordered(_safe_cell, todo):
-                        keep(row)
+                _run_pool(todo, min(nproc, len(todo)), keep, worker)
     return [rows[spec_key(s)] for s in specs if spec_key(s) in rows]
 
 
