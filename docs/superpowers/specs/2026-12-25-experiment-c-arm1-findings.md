@@ -1,6 +1,6 @@
 # Findings — Experiment C, Arm 1: learning parity-3 on a one-snap-unit spring device, order-independently
 
-**Date:** 2026-12-25 · **Branch:** `experiment-c` (pushed 2026-12-25; not merged into `master`) · **Design:**
+**Date:** 2026-12-25 · **Branch:** `experiment-c`, merged into `master` on 2026-12-25 at the owner's request · **Design:**
 `2026-12-25-experiment-c-arm1-design.md` with its amendments A1–A11 · **Frozen configuration:** commit
 `559d548` · **Rows:** `results/experiment_c/`
 
@@ -30,6 +30,8 @@ small staged device) and the probe-first route on 2026-12-25, and then said to c
 written design and its verdict tables were not explicitly signed off.** They were committed (`9279d93`,
 verdict code `f68de9c`) before any learning run existed, and the configuration was frozen (`559d548`)
 before any headline seed was trained. The owner can still reject the tables; seeds 5 and up are untouched.
+The owner had the branch merged into `master` on 2026-12-25; nothing was said then about the tables, so
+the merge is not recorded here as a sign-off.
 
 **Review.** A fresh reviewer went through the whole branch after the first draft of this document. It
 found no defect in the verdicts above: it re-validated stored devices, drove them along 60 random
@@ -386,7 +388,7 @@ measured.
   one pre-compressed truss separates parity-3 with one equilibrium per input at the same deformation
   scale, and at d = 0.6 the same local rule learns it." The README's "the wall is deeper than passivity"
   and the first leg of the commons' pincer lesson say more than that. The README's B paragraph and B's
-  findings are not edited on this branch.
+  findings have not been edited.
 
 **8. What is not claimed.**
 - *Novelty of the device.* Parity from one element with an N-shaped characteristic dates to 1988 in

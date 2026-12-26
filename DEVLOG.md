@@ -2,7 +2,7 @@
 
 Dated, harvest-discoverable notes for the commons (`../00-shared-harness`). Newest first.
 
-## 2026-12-25 — Experiment C, Arm 1: parity-3 learned on a one-snap-unit spring device (branch `experiment-c`; pushed, not merged)
+## 2026-12-25 — Experiment C, Arm 1: parity-3 learned on a one-snap-unit spring device (merged into `master` 2026-12-25)
 
 Findings: `docs/superpowers/specs/2026-12-25-experiment-c-arm1-findings.md`. Design (with amendments A1–A11):
 `2026-12-25-experiment-c-arm1-design.md`. Rows: `results/experiment_c/`. Literature review:
