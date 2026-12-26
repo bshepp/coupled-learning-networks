@@ -20,6 +20,7 @@ the co-located ionic computing line. It contains two experiments in two media.
 | **B0-noise** (2026-11-06) | same, read noise in the two bond reads | amplify | **H5-MECHANISM-CONFIRMED** — independent-read wall at σ = 1e-3 (β 0.05) / 1e-2 (β 0.2), common-mode never; noise-helps transient below the wall |
 | **B0-anneal** (2026-11-08) | same, read noise annealed to zero | amplify | **NOISE-HELPS at β 0.05** (annealed final 4–8× below clean, every seed) · **NOISE-HURTS at β 0.2** (anneal started at 27× the signal) |
 | **A2** (2026-11-06) | heterogeneous resistor net; Poiseuille law | β-law; A's tasks | **1 − ρ ∝ β^2.00**; Poiseuille **PASS** on both tasks |
+| **C, Arm 1** (2026-12-25) | 9-node spring device with one pre-compressed (snap) truss; one device, inputs in sequence | parity-3, read order-independently (XOR secondary) | **PASS** from a blank start and from an over-compressed start (5/5 seeds each; XOR too) · **AMBIGUOUS** from a bistable, soft-driver start (3/5) — design and verdict tables not yet signed off by the owner |
 
 **Experiment A (PASS).** A passive resistor network, trained only by the local two-phase
 coupled-learning rule, reaches the offline optimizer's error on allostery and regression, and its
@@ -41,6 +42,8 @@ parity-3 (all seeds at d = 0.5), and the separation vanishes when each pattern i
 minimum — a hysteretic basin selection, not a property of the lattice. Both halves of the June "pincer" are
 now data, in corrected form. The *mechanism* is sound — the keystone confirms the local rule equals the true
 gradient (ρ 1.0). → **The wall is deeper than passivity**; escalate to project `03` (energy-based/Ising).
+*(2026-12-25: Experiment C proposes narrower wording for that last sentence — see its findings,
+Interpretation 7. Awaiting the owner; not changed here.)*
 See `docs/superpowers/specs/2026-06-19-experiment-b-findings.md` (with its 2026-11-06 addendum).
 
 **Experiment B2 (re-probe, 2026-11-05; re-run 2026-11-06).** B's representability leg rested on a fixed-scale
@@ -69,6 +72,24 @@ inferred from crashes. See `docs/superpowers/specs/2026-11-06-experiment-b0-find
 `2026-11-06-experiment-b0-noise-findings.md`. The Experiment C design (`2026-11-06-experiment-c-design.md`)
 proposes embracing bistability deliberately.
 
+**Experiment C, Arm 1 (2026-12-25).** The first PASS on a parity task. A 9-node spring device with one
+pre-compressed two-bar truss represents parity-3 by construction (hand-built reference: separation +0.0336,
+one state per input). Operated as one device that is shown inputs one after another, and judged by a
+validator that computes every state each input can be found in, the local two-phase rule learns parity-3
+from a device with no pre-compression and from one with twice the right amount: 5 of 5 seeds each,
+order-independent separation +0.030 to +0.034, right sign on every input, 100 % physics-local. What it
+learns is mostly one number: the topology and a stiff driver are supplied, and the rule moves the bars'
+mean pre-compression from 0 or 0.20 to 0.10, the value the targets encode. At the frozen step size several
+runs pass through a large early transient; at smaller steps the tuning runs learn without one. From a
+*bistable*, soft-driver start the result is AMBIGUOUS (3 of 5 seeds): a nearby trivial solution, softening
+the driver until the snap unit is disconnected, is the gradient direction at the start, and which runs get
+away from it varied with seed, step size and presentation. XOR (secondary) repeats the pattern. The
+device also separates parity-3 by construction at d = 0.134, inside Experiment B's deformation range.
+Stages were pre-registered (gates, tuning on separate seeds, a frozen configuration, a headline run once)
+and the branch was independently reviewed; the owner has not yet signed off the design. See
+`docs/superpowers/specs/2026-12-25-experiment-c-arm1-findings.md`, the design beside it, and the
+literature review in `reports/`.
+
 **Why the keystones hold (commons lesson `gradient-flow-is-the-ep-license`).** Both substrates are genuine
 gradient flows — the resistor net minimizes a co-content, the spring net its elastic energy — which is
 what licenses the equilibrium-propagation guarantee that the local contrast *is* the gradient as β→0.
@@ -79,8 +100,8 @@ A driven / non-variational steady state would void it even at 100 % physics-loca
 Both experiments share the same loop and audit: *clamp inputs (free phase) → relax to equilibrium →
 clamp inputs+outputs (nudged phase) → relax → update each weight from the LOCAL difference between the
 two relaxed states → score.* The constitutive law is pluggable; the learning rule and the verdict are
-shared. (The canonical extraction of this as a standalone `00-shared-harness` is deferred to the
-portfolio-wide reconciliation.)
+shared. (The canonical extraction into the commons, `00-shared-harness`, happened in the June 2026
+promotion; this repo keeps its own copy.)
 
 ## Structure
 
@@ -108,12 +129,17 @@ portfolio-wide reconciliation.)
 | `experiment_b0.py` | Mechanical allostery: local rule vs converged ceiling (`mech_ceiling`) and matched-budget GD; trajectory diagnostics; d-map; `verdict_b0` |
 | `experiment_b0_noise.py` | Read noise in the two bond reads (independent vs common-mode) × β; `verdict_b0_noise` (H5 mechanism) |
 | `experiment_b0_anneal.py` | Clean vs constant vs annealed read noise at each β's wall; `verdict_b0_anneal` (noise-as-resource) |
+| `snap_device.py` | Experiment C's device: three inputs summed onto a driver spring that pushes a pre-compressed two-bar truss; reference devices and the three starting families |
+| `device_protocol.py` | How a possibly bistable device is operated (rest states, quasi-static moves, never a cold start) and the order-independence validator (`validate_device`: every reachable state per input) |
+| `device_learning.py` | B's local rule with ONE device state and inputs presented in sequence (`train_mech_device`); alignment at init; largest same-branch nudge |
+| `experiment_c.py` | Staged driver: gates, tuning, frozen configuration, headline, XOR; cells across processes with JSONL resume; `verdict_c` |
+| `infra/` | AWS spot launcher for Experiment C's stages (one instance per run, self-terminating); `results/experiment_c/` holds the rows |
 
 **Shared:**
 
 | File | Responsibility |
 |---|---|
-| `tasks.py` | A: allostery/regression + verdict. B: parity-3 task, two-sided separation, `verdict_b`, `verdict_b2` |
+| `tasks.py` | A: allostery/regression + verdict. B: parity-3 task, two-sided separation, `verdict_b`, `verdict_b2`. C: snap-device parity task, `classify_c_seed`, `verdict_c` |
 | `baselines.py` | Offline adjoint-gradient baselines (linear A; implicit-function-theorem B via `mech_readout_adjoint`, any readout loss) + gradient-alignment |
 | `audit.py` | The "who computes the update?" provenance hook, projected onto the commons' two axes (gradient source × write mechanism) |
 | `docs/superpowers/` | Design specs, implementation plans, and findings |
@@ -131,6 +157,9 @@ python experiment_b0.py      # Experiment B0: mechanical allostery, local rule v
 python experiment_b0_noise.py  # read-noise sweep on B0's amplify task (~14 min)
 python experiment_b0_anneal.py # annealed read noise (clean / constant / annealed), ~6 min
 python experiment_a2.py      # Experiment A2: beta-law + Poiseuille headline (~1 s)
+python experiment_c.py --stage 0 --nproc 2   # Experiment C gates: references, starts, alignment (~3 min); each row records the commit that produced it
+python experiment_c.py --stage 2 --nproc 8   # Experiment C headline at the frozen configuration (2.6 CPU-hours;
+                                             # --out results/experiment_c/stage2_rows.jsonl only re-prints the stored run)
 ```
 
 **Stack:** Python, numpy, scipy (L-BFGS-B / differential evolution in B2), pytest. The true gradients

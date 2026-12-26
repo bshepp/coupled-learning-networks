@@ -77,3 +77,59 @@ def test_relax_reports_the_measured_stability_margin():
     net_s, k_s, l_s, clamp_s = _snap_cell()
     _, info_s = relax_mech(net_s, k_s, l_s, clamp_s, x_init=net_s.x0.copy())   # started exactly at the saddle
     assert info_s["converged"] and info_s["min_eig"] < 0              # Newton "converges" to the saddle: measured
+
+
+def test_settle_default_has_no_floor_exit_key_and_opt_in_reports_it():
+    # floor_tol is opt-in: without it settle()'s info is exactly what it was; with it the key is present
+    from mechanical_solver import settle
+    net, k, l, clamp = _snap_cell()
+    start = np.array([[0.0, 0.0], [1.0, 0.3], [2.0, 0.0]])
+    x_a, info_a = settle(net, k, l, clamp, x_init=start)
+    assert "floor_exit" not in info_a
+    x_b, info_b = settle(net, k, l, clamp, x_init=start, floor_tol=1e-6)
+    assert info_b["floor_exit"] is False                       # an ordinary convergence, flagged as such
+    assert x_b == pytest.approx(x_a, abs=1e-12)                # and the same point
+
+
+def test_settle_floor_exit_returns_a_minimum_where_the_default_raises():
+    # the snap device has a stiffness contrast of ~100: on quasi-static moves between unequal inputs some
+    # warm-started solves stall at the floating-point floor (max|force| a little above tol, no representable
+    # energy decrease; 37 of 1536 in the 2026-12-25 diagnostic). That is a solver stall, not an instability:
+    # with floor_tol the point is returned, flagged, and it is a genuine minimum.
+    from mechanical_solver import settle
+    from spring_network import forces
+    from snap_device import snap_device, DeviceSpec
+    net, k, l = snap_device(DeviceSpec())
+    n = net.x0.shape[0]; d = 0.6
+    path = [np.zeros(3), np.array([-1.0, 1.0, 1.0]), np.array([1.0, -1.0, 1.0]), np.array([1.0, 1.0, 1.0]),
+            np.array([-1.0, 1.0, 1.0])]
+
+    def clamp_for(pattern):
+        clamp = {dd: net.x0.reshape(-1)[dd] for dd in net.pinned_dofs}
+        for bit, dd in zip(pattern, net.input_dofs):
+            clamp[dd] = net.x0.reshape(-1)[dd] + float(bit) * d
+        return clamp
+
+    def walk(floor_tol):
+        x, _ = settle(net, k, l, clamp_for(path[0]), x_init=net.x0, floor_tol=floor_tol)
+        raised = 0; exits = 0
+        for a, b in zip(path, path[1:]):
+            for t in np.linspace(0.0, 1.0, 25)[1:]:
+                clamp = clamp_for((1 - t) * a + t * b)
+                free = [q for q in range(2 * n) if q not in clamp]
+                try:
+                    x, info = settle(net, k, l, clamp, x_init=x, floor_tol=floor_tol)
+                except RuntimeError:
+                    raised += 1
+                    x, info = settle(net, k, l, clamp, x_init=x, tol=1e-6)      # keep walking
+                    continue
+                if floor_tol is not None:
+                    assert np.max(np.abs(forces(net, x, k, l).reshape(-1)[free])) < floor_tol
+                    assert info["min_eig"] > 0
+                    exits += int(info["floor_exit"])
+        return raised, exits
+
+    raised_default, _ = walk(None)
+    raised_floor, exits = walk(1e-6)
+    assert raised_default >= 1          # the stall is real on this device
+    assert raised_floor == 0 and exits >= 1

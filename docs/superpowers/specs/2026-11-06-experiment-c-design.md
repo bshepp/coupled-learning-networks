@@ -3,6 +3,11 @@
 **Date:** 2026-11-06
 **Status:** DESIGN DRAFT (brainstorm → spec; not yet planned or implemented). Written as the natural
 next question after Experiments B, B2 and B0; to be reviewed before `writing-plans`.
+**Note (2026-12-25):** for Arm 1 this draft is superseded by `2026-12-25-experiment-c-arm1-design.md`.
+Two bullets of section 1 below cite claims that were withdrawn on 2026-11-06 as the cold-start solver
+artifact (B2's "every optimum is pinned on the buckling boundary" and B0's "walks the lattice into
+buckling"); they are left as written for the record and must not be cited. Section 3 (Arm 2) and the
+section 6 pilot record stand.
 **Project:** `coupled-learning-networks` (portfolio `01`). Builds on B/B2/B0 and on the commons' H4
 (directed aging needs an in-fabric free-phase reference) and `expressivity-multistability-pincer`.
 

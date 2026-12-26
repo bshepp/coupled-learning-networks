@@ -15,7 +15,7 @@ valid, valued result** — the goal is the truth, not a PASS. Read `README.md` a
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                                   # full suite (~79 tests, one module per source module, ~14 s)
+python -m pytest -q                                   # full suite (~145 tests, one module per source module, ~2 min idle; the Experiment C modules are the slow ones)
 python -m pytest tests/test_coupled_learning.py -q    # one module
 python -m pytest tests/test_coupled_learning.py::test_training_reduces_error   # one test
 python experiment_a.py        # Experiment A driver: prints table, writes experiment_a_results.json
@@ -25,7 +25,11 @@ python experiment_b0.py       # Experiment B0: mechanical allostery (local rule 
 python experiment_b0_noise.py # read-noise sweep (independent vs common-mode) on B0's amplify task, ~14 min
 python experiment_b0_anneal.py # annealed read noise, clean vs constant vs annealed (noise-as-resource), ~6 min
 python experiment_a2.py       # Experiment A2: beta-law on a heterogeneous net + Poiseuille headline, ~1 s
-python experiment_b3.py       # Experiment B3: parity-3 vs deformation with multistability MEASURED (multi-start settle), ~20 min
+python experiment_b3.py       # Experiment B3: parity-3 vs deformation with multistability MEASURED (multi-start settle), ~2 min
+python experiment_c.py --stage 0 --nproc 2   # Experiment C gates (references, starts, alignment at init), ~3 min
+python experiment_c.py --stage 2 --recheck-ceiling --nproc 2   # the converged offline control alone, from every parity-3 start (~4 CPU-min)
+python experiment_c.py --stage 2 --out results/experiment_c/stage2_rows.jsonl   # re-print the stored headline (cells present are not recomputed)
+python infra/launch_study.py --stage 2 --run NAME --dry-run   # Experiment C on one AWS spot instance (stages 1-3; ~20 CPU-hours in all)
 ```
 
 Stack: Python + numpy + scipy + pytest. No deep-learning framework — all "true" gradients are hand-written
@@ -55,8 +59,9 @@ Two parallel module families, distinguished by the `_mech` / `mechanical_` / `sp
 | Converged representability ceiling | — | `baselines.mech_ceiling` (L-BFGS-B + stability barrier) — use beside any plain-GD baseline |
 | Minimum-finding through snaps (Experiment C) | — | `mechanical_solver.settle()` (LM-damped; `relax_mech` stays the raising Newton solver) |
 | Multistability, measured | — | `experiment_b3.py` (`validate`: distinct minima per pattern, lowest-energy readout, min eigenvalue; `verdict_b3`) |
+| Parity on a snap device, order-independent (Experiment C) | — | `snap_device.py` (device, references, starting families) → `device_protocol.py` (rest states, quasi-static `move`, `validate_device`) → `device_learning.py` (`train_mech_device`: one device state, inputs in sequence) → `experiment_c.py` (stages 0–3, `FROZEN`, `verdict_c`) |
 
-Shared: `tasks.py` (task definitions, error/separation metrics, **`verdict()` and `verdict_b()`**) and
+Shared: `tasks.py` (task definitions, error/separation metrics, **`verdict()`, `verdict_b()`, … `verdict_c()`**) and
 `audit.py` (the provenance hook). `tasks.py` and `baselines.py` each hold both A and B sections in one file.
 
 ### The audit invariant — do not break it
@@ -111,6 +116,30 @@ init, not at convergence** (commons pattern `alignment-certification`: at a loss
   `mech_ceiling`**; plain GD at a fixed budget understated representability by 100× in B0's pilots.
 - **Knife-edge solves near buckling are not bit-reproducible** across numpy builds (seed-1 baseline in B
   flips −5.9e-02 ↔ −inf with summation order). Don't chase such flips as bugs; record them.
+- **A cold start is not a reset (Experiment C).** Applying an input to a snap device's as-built shape in one
+  jump can land in a *folded* state (a bond reversed; the model has no contact). Every state comes from a
+  rest state at neutral inputs plus quasi-static moves (`device_protocol`); the validator returns INVALID,
+  never a separation, if a reachable state is folded. An INVALID seed is never counted as a failure to learn.
+- **Order-independence is the PASS bar on a device that can be bistable.** `validate_device` reports the
+  separation over *every* state each input can be found in (closure over all input-to-input moves). A run's
+  own readouts are not evidence. One device, inputs in sequence, is the headline protocol; `train_mech`'s
+  one-private-state-per-input is a comparison arm.
+- **Never read saturation off `mech_ceiling`'s `converged`.** L-BFGS-B's tolerances are absolute below a loss
+  of 1 (with targets of ±0.0168 the raw objective "converged" in 3 iterations without moving), and its
+  CONVERGENCE message also appears at non-stationary points (stopped at error 0.96; one restart reached
+  1e-5). For a negative control pass `scale_free=True` and `confirm_tol=0.01`, and judge it with
+  `ceiling_saturated`. Both options default to off so no earlier number moves.
+- **Experiment C is staged and frozen.** `experiment_c.FROZEN` is the tuned configuration, committed before
+  the headline ran; do not edit it to re-run the headline. New runs use new seeds and a new stage or a
+  dated amendment in the design. Its rows live in `results/experiment_c/` (committed: they need a cloud run).
+- **Experiment C rows name their code.** `run_cells` stamps each new row with `code_version` (the commit,
+  `+dirty` if any Python file differs); `infra/launch_study.py` refuses to launch code that is not exactly
+  a commit (`--allow-dirty` overrides). Commit before launching. The driver's process pool is its own
+  (`_run_pool`): a worker killed by the OS becomes an errored row, where `multiprocessing.Pool` would hang.
+- **To show a default path is unchanged, run the old code beside the new.** Stored expected numbers are not
+  portable near buckling (the same numpy gave 32 iterations on Windows and 40 on Linux).
+  `tests/data/baselines_at_eb642de.py` is a frozen copy of the pre-Experiment-C `baselines.py` for exactly
+  this; it is not project code. Never edit it or import it outside its test.
 - **Observation vs interpretation stay separate.** Per-experiment `docs/superpowers/specs/*-findings.md` files
   split "Observed" (numbers) from "Interpretation" (claims). Match that when recording results.
 

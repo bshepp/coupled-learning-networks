@@ -127,62 +127,123 @@ def mech_adjoint_gradient(net, k, l, patterns, d, targets):
 
 
 def mech_ceiling(task, k0, l0, maxiter=2000, max_restarts=8, k_min=1e-2, k_max=1e2, l_min=0.1, l_max=5.0,
-                 barrier=10.0, audit=None):
+                 barrier=10.0, audit=None, free_states=None, scale_free=False, confirm_tol=None):
     """REPRESENTABILITY ceiling for a mechanical task: L-BFGS-B on the implicit adjoint of the per-pattern
     target MSE, run to convergence (restarting from the best solvable point when a line search aborts at
     the stability wall). This is the budget-saturated "can THIS substrate express it?" number the
     commons' foreclosure-can-be-a-budget-artifact lesson requires beside any plain-GD baseline. Failed
-    equilibrium solves return a quadratic barrier back to the last solvable point. OFFLINE_GRADIENT."""
+    equilibrium solves return a quadratic barrier back to the last solvable point. OFFLINE_GRADIENT.
+
+    free_states (optional): callable(net, k, l, patterns, d) -> list of equilibria, one per pattern, used in
+    place of the internal cold-start free phase (Experiment C: a snap device must be evaluated at states
+    reached quasi-statically from a rest state, device_protocol.canonical_states). None = the code path
+    above, unchanged. The result carries loss_trace (best loss so far after each objective evaluation) for
+    ceiling_saturated().
+
+    scale_free (default False = the objective above, unchanged): hand the optimizer the loss divided by
+    0.5 * mean(target^2), i.e. the normalized task error, which is O(1) at the trivial output. L-BFGS-B's
+    stopping tolerances are absolute below a loss of 1, so a task with small targets (the snap device:
+    +/-0.0168, raw loss ~1e-4) otherwise "converges" in a few iterations without moving.
+
+    confirm_tol (default None = stop at the optimizer's first CONVERGENCE message, unchanged): L-BFGS-B also
+    reports CONVERGENCE on a tiny relative decrease at a NON-stationary point (2026-12-25: stopped at task
+    error 0.96; one restart from that point reached 1e-5). With a value, every CONVERGENCE is followed by a
+    restart from the best point (fresh quasi-Newton memory) until a restart improves the best loss by no
+    more than confirm_tol (relative). The result then carries confirmed (True if that happened inside the
+    iteration and restart budgets) and confirmations; ceiling_saturated() reads confirmed."""
     from scipy.optimize import minimize
     from mechanical_learning import free_phase_mech, readout, task_targets
     from audit import OFFLINE_GRADIENT
     from tasks import task_error
     net, patterns, d = task["net"], task["patterns"], task["d"]
     targets = task_targets(task); P = len(patterns); E = len(net.edges)
-    state = {"last_ok": None, "best": None, "n_fail": 0, "n_eval": 0}
+    state = {"last_ok": None, "best": None, "n_fail": 0, "n_eval": 0, "trace": []}
+    scale = 1.0 / (0.5 * float(np.mean(np.asarray(targets, float) ** 2)) + 1e-300) if scale_free else 1.0
+
+    def equilibria(k, l):
+        if free_states is not None:
+            return free_states(net, k, l, patterns, d)
+        return [free_phase_mech(net, k, l, patterns[p], d)[0] for p in range(P)]
 
     def f(theta):
         k, l = theta[:E], theta[E:]
         state["n_eval"] += 1
         try:
-            xs = [free_phase_mech(net, k, l, patterns[p], d)[0] for p in range(P)]
+            xs = equilibria(k, l)
             r = np.array([readout(net, x) for x in xs])
             gk, gl = mech_readout_adjoint(net, k, l, patterns, d, (r - targets) / P, xs=xs)
         except RuntimeError:
             state["n_fail"] += 1
+            if state["best"] is not None:
+                state["trace"].append(state["best"][0])
             if state["last_ok"] is None:
                 return 1e3, np.zeros_like(theta)
             t_ok, L_ok = state["last_ok"]; dt = theta - t_ok
-            return L_ok + barrier * float(dt @ dt) + 1e-3, 2.0 * barrier * dt
+            return scale * L_ok + barrier * float(dt @ dt) + 1e-3, 2.0 * barrier * dt
         if audit is not None:
             audit.record(OFFLINE_GRADIENT, 2 * E)
         L = 0.5 * float(np.mean((r - targets) ** 2))
         state["last_ok"] = (theta.copy(), L)
         if state["best"] is None or L < state["best"][0]:
             state["best"] = (L, theta.copy())
-        return L, np.concatenate([gk, gl])
+        state["trace"].append(state["best"][0])
+        return scale * L, scale * np.concatenate([gk, gl])
 
     x = np.concatenate([np.asarray(k0, float), np.asarray(l0, float)])
     bounds = [(k_min, k_max)] * E + [(l_min, l_max)] * E
     nit = 0; converged = False; restarts = 0
+    confirmed = False; confirmations = 0; prev_best = None
     while nit < maxiter and restarts <= max_restarts:
         res = minimize(f, x, jac=True, method="L-BFGS-B", bounds=bounds,
                        options={"maxiter": maxiter - nit, "maxfun": 4 * (maxiter - nit)})
         nit += int(res.nit)
         if str(res.message).startswith("CONVERGENCE"):
-            converged = True; break
+            converged = True
+            if confirm_tol is None or state["best"] is None:
+                break
+            best = state["best"][0]
+            if prev_best is not None and prev_best - best <= confirm_tol * max(prev_best, 1e-300):
+                confirmed = True; break
+            prev_best = best; confirmations += 1
+            if confirmations > max_restarts:
+                break
+            x = state["best"][1].copy()
+            continue
+        converged = False
         restarts += 1
         if state["best"] is None:
             break
         x = state["best"][1].copy()
     if state["best"] is None:
-        return {"k": np.asarray(k0, float), "l": np.asarray(l0, float), "final_error": float("inf"),
-                "converged": False, "nit": nit, "restarts": restarts, "eval_fail_rate": 1.0}
-    theta = state["best"][1]; k, l = theta[:E], theta[E:]
-    r = np.array([readout(net, free_phase_mech(net, k, l, patterns[p], d)[0]) for p in range(P)])
-    return {"k": k, "l": l, "final_error": task_error(r, targets), "readouts": r,
-            "converged": converged, "nit": nit, "restarts": restarts,
-            "eval_fail_rate": state["n_fail"] / max(state["n_eval"], 1)}
+        out = {"k": np.asarray(k0, float), "l": np.asarray(l0, float), "final_error": float("inf"),
+               "converged": False, "nit": nit, "restarts": restarts, "eval_fail_rate": 1.0, "loss_trace": []}
+    else:
+        theta = state["best"][1]; k, l = theta[:E], theta[E:]
+        r = np.array([readout(net, x) for x in equilibria(k, l)])
+        out = {"k": k, "l": l, "final_error": task_error(r, targets), "readouts": r,
+               "converged": converged, "nit": nit, "restarts": restarts,
+               "eval_fail_rate": state["n_fail"] / max(state["n_eval"], 1), "loss_trace": state["trace"]}
+    if confirm_tol is not None:
+        out.update(confirmed=confirmed, confirmations=confirmations)
+    return out
+
+
+def ceiling_saturated(result, tol=0.02):
+    """Budget-saturation test for a converged-descent control (commons foreclosure-can-be-a-budget-artifact;
+    B2's template). A NEGATIVE control result counts only if this is True.
+    - If the run tried restarts from its best point (mech_ceiling(confirm_tol=...)), saturated means a
+      restart no longer improved it (result["confirmed"]).
+    - Otherwise: the best loss at the end is within `tol` (relative) of the best loss at half the objective
+      evaluations.
+    The optimizer's own CONVERGENCE message is never taken as evidence: L-BFGS-B prints it at
+    non-stationary points too (see mech_ceiling)."""
+    if "confirmed" in result:
+        return bool(result["confirmed"])
+    trace = result.get("loss_trace") or []
+    if len(trace) < 4:
+        return False
+    half, end = trace[(len(trace) - 1) // 2], trace[-1]
+    return bool(half - end <= tol * max(half, 1e-300))
 
 
 def gd_baseline_mech(task, k0, l0, epochs, lr, k_min=1e-2, k_max=1e2, l_min=0.1, l_max=5.0, audit=None):
@@ -219,3 +280,54 @@ def gd_baseline_mech(task, k0, l0, epochs, lr, k_min=1e-2, k_max=1e2, l_min=0.1,
         sep = float("-inf"); err = float("inf")
     return {"k": k, "l": l, "sep": sep, "final_error": err, "readouts": readouts,
             "fail_epochs": fail_epochs, "first_fail_epoch": first_fail}
+
+
+# --- Experiment C: matched-budget descent on a device operated quasi-statically -----------------------
+def gd_baseline_device(task, k0, l0, epochs, lr, n_ramp=8, order_seed=0, k_min=1e-2, k_max=1e2, l_min=0.1,
+                       l_max=5.0, audit=None, lr_l=None):
+    """Matched-budget offline control for device_learning.train_mech_device (sequential presentation): the
+    same single-device loop, the same seeded input orders and the same epochs, with no nudge; per epoch the
+    update is -lr * the adjoint gradient of 0.5 * mean_p (r_p - t_p)^2 at the epoch's free states
+    (lr for k; lr_l for l, default lr -- matched to the headline's eta_k, eta_l).
+    OFFLINE_GRADIENT (keep its audit log separate from the headline's). An epoch in which a relaxation
+    raises is counted (instability_events) and its update skipped."""
+    from device_protocol import relax, move, rest_states
+    from mechanical_learning import readout, _input_clamp, task_targets
+    from audit import OFFLINE_GRADIENT
+    from tasks import task_error
+    net, patterns, d = task["net"], task["patterns"], task["d"]
+    targets = task_targets(task); P = len(patterns); E = len(net.edges)
+    k = np.array(k0, float); l = np.array(l0, float)
+    lr_l = lr if lr_l is None else lr_l
+    rng = np.random.default_rng(order_seed)
+    rests = rest_states(net, k, l)
+    if not rests:
+        raise RuntimeError("no unfolded rest state at neutral inputs")
+    x = rests[0]; current = np.zeros(len(net.input_dofs))
+    error_history = []; instability_events = 0
+    for ep in range(epochs):
+        order = rng.permutation(P)
+        xs = [None] * P; r = np.full(P, np.nan); ok = True
+        for p in order:
+            try:
+                x_new = move(net, k, l, x, current, patterns[p], d, n_ramp)
+            except RuntimeError:
+                instability_events += 1; ok = False
+                continue
+            x = x_new; current = patterns[p]; xs[p] = x; r[p] = readout(net, x)
+        if ok:
+            gk, gl = mech_readout_adjoint(net, k, l, patterns, d, (r - targets) / P, xs=xs)
+            k = np.clip(k - lr * gk, k_min, k_max)
+            l = np.clip(l - lr_l * gl, l_min, l_max)
+            if audit is not None:
+                audit.record(OFFLINE_GRADIENT, 2 * E)
+            error_history.append(task_error(r, targets))
+        else:
+            error_history.append(float("nan"))
+        try:
+            x, _ = relax(net, k, l, _input_clamp(net, current, d), x)
+        except RuntimeError:
+            instability_events += 1
+    return {"k": k, "l": l, "error_history": error_history,
+            "final_error": error_history[-1] if error_history else float("nan"),
+            "instability_events": instability_events}

@@ -1,0 +1,10 @@
+[
+  {"beta": 0.3, "eta": 0.5, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.3, "eta": 2.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.5, "eta": 0.5, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.5, "eta": 1.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 0.5, "eta": 2.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 1.0, "eta": 0.5, "epochs": 2000, "n_ramp": 8},
+  {"beta": 1.0, "eta": 1.0, "epochs": 2000, "n_ramp": 8},
+  {"beta": 1.0, "eta": 2.0, "epochs": 2000, "n_ramp": 8}
+]

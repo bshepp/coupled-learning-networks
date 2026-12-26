@@ -1,0 +1,17 @@
+start     seed  pass   sep_oi   task_error  confirmed  restarts_to_confirm  iterations  kappa   valid
+  bistable   0  True   +0.0122    2.89e-01  True            1                 18    0.127   True
+  bistable   1  True   +0.0335    1.42e-06  True            1                 60    0.715   True
+  bistable   2  False  -0.0003    1.00e+00  True            1                 50    0.010   True
+  bistable   3  True   +0.0335    1.04e-05  True            2                 71    0.980   True
+  bistable   4  False  -0.0004    1.00e+00  True            1                 30    0.010   True
+  blank      0  True   +0.0335    1.41e-05  True            1                 53    0.973   True
+  blank      1  True   +0.0335    1.37e-06  True            1                 45    0.772   True
+  blank      2  True   +0.0336    2.27e-07  True            2                 90    0.742   True
+  blank      3  True   +0.0334    2.81e-05  True            1                 39    0.870   True
+  blank      4  True   +0.0327    4.32e-04  True            1                 44    0.889   True
+  over       0  True   +0.0335    1.40e-05  True            1                 56    0.999   True
+  over       1  True   +0.0335    1.37e-06  True            1                 64    0.793   True
+  over       2  True   +0.0336    2.21e-07  True            1                 74    0.765   True
+  over       3  True   +0.0334    1.02e-05  True            1                 65    0.932   True
+  over       4  True   +0.0336    9.19e-11  False           9                 84    0.916   True
+exit 0
