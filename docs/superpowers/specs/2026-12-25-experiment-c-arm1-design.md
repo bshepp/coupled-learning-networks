@@ -540,6 +540,30 @@ REF-single: ε 0.02 at d = 0.268 (sep_oi +0.0153) and ε 0.005 at d = 0.134 (sep
 state per input and one rest state, every parameter inside B's bounds. They are by-construction devices,
 not learning runs. Stage 0's stored rows gained two cells; no other cell was recomputed.
 
+**A11 (2026-12-25, AFTER the headline, from the independent review) — five smaller items, fixed; no
+number changes.** Each has a test that was watched failing first, except the last, which is a test of
+something that already held.
+1. *Audit.* `train_mech_device` recorded the local update before releasing the nudge; if the release
+   raised, the trial was discarded but stayed in the audit log. The update is now computed and recorded
+   last in the trial. No relaxation raised in any headline, XOR or η ≤ 2 tuning run. In 33 divergent tuning
+   runs (η ≥ 3) one or more did; rows store only the audit fraction and the both-axes flag, which an
+   over-count of the same provenance cannot change.
+2. *Launcher.* The configs file's name is written into the boot script; it is now restricted to letters,
+   digits, `.`, `-` and `_`, as the run name already was.
+3. *Provenance.* Every new row carries `code_version`: the commit, with `+dirty` if any Python file differs
+   from it. The launcher uploads a `CODE_VERSION` stamp with the code and refuses to launch from code that
+   is not exactly a commit unless `--allow-dirty` is given. Rows written before this carry no stamp; the
+   code of each cloud run is in the bucket under `code/RUN/`.
+4. *Process pool.* `multiprocessing.Pool` never returns if a worker process is killed mid-cell, which
+   would have held a stage until the watchdog. The driver now runs its own small pool: the cell a dead
+   process held becomes an errored row (re-run on the next launch, like any errored cell) and a new
+   process replaces it. Tested on Windows (spawned processes) and on Linux (forked, as in the cloud).
+5. *The control's default path.* "Default unchanged" (section 12, A8, A9) was checked by reading. A test
+   now runs `mech_ceiling` as it was at commit `eb642de` (a frozen copy under `tests/data/`) beside the
+   current one on four cases, two of them near buckling so that the optimizer restarts, and requires the
+   same result to the last bit. On the day of the fix the whole pre-Experiment-C tree and the current tree
+   also agreed to the last bit on those cases.
+
 **Additional references.** Lakhani, Potter & Hier, *Electron. Lett.* 24, 681 (1988). Puglisi &
 Truskinovsky, *J. Mech. Phys. Solids* 48, 1 (2000). El Helou et al., *Nature* 608, 699 (2022). Yasuda et
 al., *Nature* 598, 39 (2021). Hexner, arXiv:2012.07036. Arinze, Stern, Nagel & Murugan, arXiv:2206.08886.

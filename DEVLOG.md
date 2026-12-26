@@ -2,9 +2,9 @@
 
 Dated, harvest-discoverable notes for the commons (`../00-shared-harness`). Newest first.
 
-## 2026-12-25 — Experiment C, Arm 1: parity-3 learned on a one-snap-unit spring device (branch `experiment-c`, local)
+## 2026-12-25 — Experiment C, Arm 1: parity-3 learned on a one-snap-unit spring device (branch `experiment-c`; pushed, not merged)
 
-Findings: `docs/superpowers/specs/2026-12-25-experiment-c-arm1-findings.md`. Design (with amendments A1–A8):
+Findings: `docs/superpowers/specs/2026-12-25-experiment-c-arm1-findings.md`. Design (with amendments A1–A11):
 `2026-12-25-experiment-c-arm1-design.md`. Rows: `results/experiment_c/`. Literature review:
 `reports/Physical learning literature since 2023.md`. **The owner has not yet signed off the design or the
 verdict tables; treat the verdicts as provisional until they do.**
@@ -40,6 +40,13 @@ Harvest-ready lessons (each has its evidence in the findings):
 - **A large step size can hide inside a PASS.** The tuning rule (most passing cells, then lowest error)
   picked η = 2, where even the easy starts pass through error transients of 15–450× before settling; at
   η ≤ 1 the same starts learn monotonically. Record peak error along the trajectory, not just the end.
+- **"Default path unchanged" is a claim to test against the old code, not against stored numbers.** A test
+  that pinned the control's iteration counts passed on Windows and failed on Linux with the same numpy and
+  scipy (32 against 40 iterations on a near-buckling case). The test that holds everywhere runs a frozen
+  copy of the old function beside the new one in the same process and asks for bit equality.
+- **A process pool that loses a worker must say so.** `multiprocessing.Pool` waits for ever for a cell
+  whose worker was killed. On a paid instance that is hours of nothing until the watchdog. One pipe per
+  worker lets the parent know which cell a dead process held and record it as errored.
 - **Sequential presentation is free when the device is single-valued.** One device shown inputs in random
   order and one private copy per input end at the same parameters to 1e-5.
 - **The rule's name.** Clamping the output a fraction β toward the target is coupled learning; "equals the
@@ -47,7 +54,9 @@ Harvest-ready lessons (each has its evidence in the findings):
 
 Reusable code, not yet promoted: `device_protocol.py` (rest states, quasi-static moves, the validator),
 `device_learning.py` (single-device sequential trainer), `settle(floor_tol=…)`, `mech_ceiling(free_states=…,
-scale_free=…, confirm_tol=…)`, `ceiling_saturated`, `infra/` (staged spot launcher with JSONL resume).
+scale_free=…, confirm_tol=…)`, `ceiling_saturated`, `infra/` (staged spot launcher with JSONL resume),
+`experiment_c._run_pool` (a pool that survives a killed worker) and `code_version` (rows stamped with
+their commit).
 
 ## 2026-06-20 — coupled-learning + elastic harness promoted to the commons
 

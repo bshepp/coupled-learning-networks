@@ -15,7 +15,7 @@ valid, valued result** — the goal is the truth, not a PASS. Read `README.md` a
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                                   # full suite (~130 tests, one module per source module, ~2 min idle; the Experiment C modules are the slow ones)
+python -m pytest -q                                   # full suite (~145 tests, one module per source module, ~2 min idle; the Experiment C modules are the slow ones)
 python -m pytest tests/test_coupled_learning.py -q    # one module
 python -m pytest tests/test_coupled_learning.py::test_training_reduces_error   # one test
 python experiment_a.py        # Experiment A driver: prints table, writes experiment_a_results.json
@@ -132,6 +132,14 @@ init, not at convergence** (commons pattern `alignment-certification`: at a loss
 - **Experiment C is staged and frozen.** `experiment_c.FROZEN` is the tuned configuration, committed before
   the headline ran; do not edit it to re-run the headline. New runs use new seeds and a new stage or a
   dated amendment in the design. Its rows live in `results/experiment_c/` (committed: they need a cloud run).
+- **Experiment C rows name their code.** `run_cells` stamps each new row with `code_version` (the commit,
+  `+dirty` if any Python file differs); `infra/launch_study.py` refuses to launch code that is not exactly
+  a commit (`--allow-dirty` overrides). Commit before launching. The driver's process pool is its own
+  (`_run_pool`): a worker killed by the OS becomes an errored row, where `multiprocessing.Pool` would hang.
+- **To show a default path is unchanged, run the old code beside the new.** Stored expected numbers are not
+  portable near buckling (the same numpy gave 32 iterations on Windows and 40 on Linux).
+  `tests/data/baselines_at_eb642de.py` is a frozen copy of the pre-Experiment-C `baselines.py` for exactly
+  this; it is not project code. Never edit it or import it outside its test.
 - **Observation vs interpretation stay separate.** Per-experiment `docs/superpowers/specs/*-findings.md` files
   split "Observed" (numbers) from "Interpretation" (claims). Match that when recording results.
 

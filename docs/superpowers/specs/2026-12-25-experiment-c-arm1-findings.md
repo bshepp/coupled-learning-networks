@@ -1,7 +1,7 @@
 # Findings — Experiment C, Arm 1: learning parity-3 on a one-snap-unit spring device, order-independently
 
-**Date:** 2026-12-25 · **Branch:** `experiment-c` (local, not pushed) · **Design:**
-`2026-12-25-experiment-c-arm1-design.md` with its amendments A1–A10 · **Frozen configuration:** commit
+**Date:** 2026-12-25 · **Branch:** `experiment-c` (pushed 2026-12-25; not merged into `master`) · **Design:**
+`2026-12-25-experiment-c-arm1-design.md` with its amendments A1–A11 · **Frozen configuration:** commit
 `559d548` · **Rows:** `results/experiment_c/`
 
 **Question.** Experiment B's 4×4 spring lattice cannot represent parity-3 where its equilibria are unique,
@@ -457,7 +457,18 @@ Against the first draft of this document (commit `f659a29`):
   rests on one configuration. Matched descent passes on blank and over by a shifted threshold, not by
   sign. Scratch-seed and by-hand checks are marked as having no committed row. XOR alignment on the over
   family is below the parity gate on three seeds. "Matched" is matched to within a factor of 0.75–1.31.
-- **Code.** Resume now survives a truncated last row. Three smaller items the review raised are not fixed
-  and are listed in the handoff: the audit log over-counts by one update if a nudge release raises (0 such
-  events in every run here), the launcher does not validate the configs file name it puts into the boot
-  script, and rows do not carry the commit hash of the code that produced them.
+- **Code.** Resume now survives a truncated last row. Five smaller items the review raised were fixed
+  later the same day, each with a test (design amendment A11). None changes a number in this document.
+  - The audit log counted an update whose trial was then discarded because releasing the nudge raised.
+    It now counts an update only when the trial is kept. No relaxation raised in any headline, XOR or
+    η ≤ 2 tuning run; one or more did in 33 divergent tuning runs (η ≥ 3), where the count may have been
+    high. Rows store only the audit fraction and the both-axes flag, which this cannot change. (The first
+    version of this list said "0 such events in every run here"; that was true of the headline only.)
+  - The launcher now checks the configs file name it writes into the boot script.
+  - Every new row is stamped with the commit of the code that produced it, and the launcher refuses to
+    launch code that is not exactly a commit. The rows reported above predate this and carry no stamp;
+    the code each cloud run used is stored in the bucket beside its results.
+  - A worker process killed by the operating system is now an errored row for the cell it held. Before,
+    the stage would have waited for it until the instance's shut-off timer. It did not happen in any run.
+  - The claim that the converged control's default path is unchanged is now a test: the control as it
+    was before Experiment C runs beside the current one and must give the same answer to the last bit.

@@ -157,7 +157,7 @@ python experiment_b0.py      # Experiment B0: mechanical allostery, local rule v
 python experiment_b0_noise.py  # read-noise sweep on B0's amplify task (~14 min)
 python experiment_b0_anneal.py # annealed read noise (clean / constant / annealed), ~6 min
 python experiment_a2.py      # Experiment A2: beta-law + Poiseuille headline (~1 s)
-python experiment_c.py --stage 0 --nproc 2   # Experiment C gates: references, starts, alignment (~3 min)
+python experiment_c.py --stage 0 --nproc 2   # Experiment C gates: references, starts, alignment (~3 min); each row records the commit that produced it
 python experiment_c.py --stage 2 --nproc 8   # Experiment C headline at the frozen configuration (2.6 CPU-hours;
                                              # --out results/experiment_c/stage2_rows.jsonl only re-prints the stored run)
 ```
